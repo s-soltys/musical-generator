@@ -65,6 +65,26 @@ export async function GET(_req: Request, { params }: Ctx) {
     { path: songPath, data: await getObjectBuffer(song.s3Key) },
   ];
 
+  // Fetch all media concurrently. A sequential fetch makes larger exports
+  // exceed Cloudflare's request timeout once a storyboard has many clips.
+  const mediaBuffers = new Map<string, Uint8Array>();
+  const mediaToFetch = new Map<string, string>();
+  for (const clip of clips) {
+    const video = clipVideos
+      .filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id)
+      .sort((a, b) => b.position - a.position)[0];
+    const image = clipImages
+      .filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id)
+      .sort((a, b) => b.position - a.position)[0];
+    const media = video ?? image;
+    if (media) mediaToFetch.set(media.s3Key, media.s3Key);
+  }
+  await Promise.all(
+    [...mediaToFetch.values()].map(async (key) => {
+      mediaBuffers.set(key, await getObjectBuffer(key));
+    }),
+  );
+
   const exportClips: ExportClip[] = [];
   const missingClips: Array<{ id: string; description: string; sectionIndex: number }> = [];
   const lanesByStart = new Map<number, number>();
@@ -111,7 +131,16 @@ export async function GET(_req: Request, { params }: Ctx) {
     ).padStart(2, "0")}-${safeName(clip.description).slice(0, 48)}.${ext}`;
     const zipPath = `clips/${fileName}`;
 
-    zipEntries.push({ path: zipPath, data: await getObjectBuffer(media.s3Key) });
+    const mediaBuffer = mediaBuffers.get(media.s3Key);
+    if (!mediaBuffer) {
+      missingClips.push({
+        id: clip.id,
+        description: clip.description,
+        sectionIndex: clip.sectionIndex,
+      });
+      continue;
+    }
+    zipEntries.push({ path: zipPath, data: mediaBuffer });
     exportClips.push({
       id: clip.id,
       name: fileName,

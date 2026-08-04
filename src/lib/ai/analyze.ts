@@ -32,7 +32,7 @@ export async function transcribeSong(args: {
 
   const audioBytes = await getObjectBuffer(song.s3Key);
   const audioBase64 = Buffer.from(audioBytes).toString("base64");
-  const model = getModelForTask("analyze_song", config?.taskModels ?? {}); // Using the audio model
+  const model = getModelForTask("transcription", config?.taskModels ?? {});
 
   const officialDuration = song.lengthSeconds || 0;
 

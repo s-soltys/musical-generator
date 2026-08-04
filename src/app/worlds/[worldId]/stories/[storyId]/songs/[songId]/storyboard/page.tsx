@@ -464,7 +464,7 @@ export default function StoryboardPage() {
                     section={section}
                     index={idx}
                     isActive={idx === activeSectionIndex}
-                    clips={clips}
+                    clips={clips.filter((clip) => clip.sectionIndex === idx)}
                     clipGenStates={clipGenStates}
                     onUpdateSection={handleUpdateSection}
                     onAddClip={handleAddClip}

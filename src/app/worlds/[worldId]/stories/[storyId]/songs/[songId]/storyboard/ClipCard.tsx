@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { type SongClipDto } from "@/lib/api";
-import { Loader2, Trash2, Image as ImageIcon, Video, AlertCircle, RefreshCw } from "lucide-react";
+import { Loader2, Trash2, Image as ImageIcon, Video, AlertCircle, RefreshCw, MoreVertical, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface ClipCardProps {
@@ -33,14 +33,27 @@ export function ClipCard({
   const errorMsg = genState?.error;
 
   const [description, setDescription] = useState(clip.description);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isVideoOpen, setIsVideoOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setDescription(clip.description);
+    setIsVideoOpen(false);
   }, [clip.description]);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const close = (event: MouseEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setIsMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [isMenuOpen]);
 
   return (
     <div className="group flex flex-col gap-2 rounded-lg bg-[var(--color-surface)]/40 p-2.5 text-[10px] border border-[var(--color-border)]/20 hover:border-[var(--color-accent)]/30 hover:bg-[var(--color-surface-2)]/10 transition-all duration-300">
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start gap-2">
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
@@ -54,24 +67,17 @@ export function ClipCard({
           rows={2}
           aria-label="Clip description"
         />
-        <button
-          type="button"
-          onClick={() => onDelete(clip.id)}
-          className="opacity-0 group-hover:opacity-100 text-[var(--color-muted)] hover:text-[var(--color-danger)] transition-all p-1"
-          title="Delete clip"
-          aria-label="Delete clip"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
       </div>
 
       <div className="relative aspect-video w-full overflow-hidden rounded bg-black/50 shadow-sm border border-[var(--color-border)]/25">
         {/* Render Media */}
-        {clipVideo ? (
+        {clipVideo && isVideoOpen ? (
           <video
+            key={clipVideo.url}
             src={clipVideo.url}
             controls
-            preload="none"
+            preload="metadata"
+            playsInline
             className="absolute inset-0 h-full w-full object-cover"
             onError={onMediaError}
           />
@@ -91,30 +97,73 @@ export function ClipCard({
           </div>
         )}
 
-        {/* Hover Controls for existing media (only when not loading/error) */}
+        {clipVideo && !isVideoOpen && !isGeneratingImg && !isGeneratingVid && !hasError && (
+          <button
+            type="button"
+            onClick={() => setIsVideoOpen(true)}
+            className="absolute inset-0 z-[1] flex items-center justify-center bg-black/10 transition-colors hover:bg-black/25"
+            aria-label="Play clip video"
+          >
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/70 text-white shadow-lg ring-1 ring-white/30">
+              <Play className="ml-0.5 h-5 w-5 fill-current" />
+            </span>
+          </button>
+        )}
+
+        {clipImage && clipVideo && !isVideoOpen && (
+          <div className="pointer-events-none absolute bottom-1.5 left-1.5 z-[2] rounded bg-black/70 px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-wider text-white/90">
+            Image + Video
+          </div>
+        )}
+        {clipImage && !clipVideo && (
+          <div className="pointer-events-none absolute bottom-1.5 left-1.5 z-[2] rounded bg-black/60 px-1.5 py-0.5 font-mono text-[8px] uppercase tracking-wider text-white/80">
+            Image
+          </div>
+        )}
+
+        {/* Compact actions menu */}
         {!isGeneratingImg && !isGeneratingVid && !hasError && (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/75 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-            {clipImage && (
-              <Button
-                size="sm"
-                className="h-7 px-2.5 font-mono text-[9px] uppercase tracking-wider bg-[var(--color-accent)] hover:bg-[var(--color-accent)]/80 text-[var(--color-accent-fg)]"
-                onClick={() => onGenerateVideo(clip.id)}
-                aria-label={clipVideo ? "Regenerate video" : "Generate video"}
-              >
-                <Video className="h-3 w-3 mr-1" />
-                {clipVideo ? "Regen Video" : "Generate Video"}
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-7 px-2.5 font-mono text-[9px] uppercase tracking-wider bg-black/50 hover:bg-black/80 border border-white/10"
-              onClick={() => onGenerateImage(clip.id)}
-              aria-label={clipImage ? "Regenerate image" : "Generate image"}
+          <div ref={menuRef} className="absolute right-1.5 top-1.5 z-10">
+            <button
+              type="button"
+              onClick={() => setIsMenuOpen((open) => !open)}
+              className="rounded-md bg-black/70 p-1.5 text-white/80 backdrop-blur hover:bg-black/90 hover:text-white"
+              aria-label="Clip actions"
+              aria-expanded={isMenuOpen}
             >
-              <ImageIcon className="h-3 w-3 mr-1" />
-              {clipImage ? "Regen Image" : "Generate Image"}
-            </Button>
+              <MoreVertical className="h-4 w-4" />
+            </button>
+            {isMenuOpen && (
+              <div className="absolute right-0 mt-1 min-w-36 overflow-hidden rounded-md border border-white/10 bg-[var(--color-surface)]/95 p-1 shadow-xl backdrop-blur">
+                {clipImage && (
+                  <Button
+                    size="sm"
+                    className="h-7 w-full justify-start px-2 font-mono text-[9px] uppercase tracking-wider"
+                    onClick={() => { setIsMenuOpen(false); onGenerateVideo(clip.id); }}
+                  >
+                    <Video className="mr-1 h-3 w-3" />
+                    {clipVideo ? "Regen Video" : "Generate Video"}
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 w-full justify-start px-2 font-mono text-[9px] uppercase tracking-wider"
+                  onClick={() => { setIsMenuOpen(false); onGenerateImage(clip.id); }}
+                >
+                  <ImageIcon className="mr-1 h-3 w-3" />
+                  {clipImage ? "Regen Image" : "Generate Image"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  className="h-7 w-full justify-start px-2 font-mono text-[9px] uppercase tracking-wider text-[var(--color-danger)]"
+                  onClick={() => { setIsMenuOpen(false); onDelete(clip.id); }}
+                >
+                  <Trash2 className="mr-1 h-3 w-3" /> Delete Clip
+                </Button>
+              </div>
+            )}
           </div>
         )}
 

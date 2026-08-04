@@ -150,7 +150,7 @@ export async function transcribeAudio(args: {
   prompt?: string;
   signal?: AbortSignal;
 }): Promise<OpenRouterTranscriptionResult> {
-  const res = await fetch(TRANSCRIPTION_ENDPOINT, {
+  const res = await fetch(ENDPOINT, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -159,14 +159,14 @@ export async function transcribeAudio(args: {
     },
     body: JSON.stringify({
       model: args.model,
-      input_audio: {
-        data: args.audioBase64,
-        format: args.format,
-      },
-      response_format: "verbose_json",
-      timestamp_granularities: ["segment"],
-      language: args.language,
-      prompt: args.prompt,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "input_audio", input_audio: { data: args.audioBase64, format: args.format } },
+          { type: "text", text: args.prompt ?? "Transcribe this audio verbatim." },
+        ],
+      }],
+      max_tokens: 4000,
     }),
     signal: args.signal,
   });
@@ -191,8 +191,18 @@ export async function transcribeAudio(args: {
     );
   }
 
+  const messageContent = data.choices?.[0]?.message?.content;
+  const text = typeof messageContent === "string"
+    ? messageContent
+    : Array.isArray(messageContent)
+      ? messageContent
+          .filter((part: any) => part?.type === "text" && typeof part.text === "string")
+          .map((part: any) => part.text)
+          .join("\n")
+      : data.text || "";
+
   return {
-    text: data.text || "",
+    text,
     segments: data.segments?.map((s: any) => ({
       start: s.start,
       end: s.end,
