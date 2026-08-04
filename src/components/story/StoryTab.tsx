@@ -94,7 +94,7 @@ interface StoryTabProps {
     lyrics: string;
   };
   versions: StoryLyricsVersionDto[];
-  saveState: "idle" | "saving" | "saved" | "error" | "invalid";
+  saveState: "idle" | "saving" | "saved" | "error" | "invalid" | "conflict";
   onStoryUpdate: (updates: {
     description?: string;
     characterIds?: string[];
@@ -210,12 +210,12 @@ export function StoryTab({
             <span
               className={cn(
                 "font-mono text-[9px] uppercase tracking-wider",
-                saveState === "error" || saveState === "invalid"
+                saveState === "error" || saveState === "invalid" || saveState === "conflict"
                   ? "text-[var(--color-danger)]"
                   : "text-[var(--color-muted)]",
               )}
             >
-              {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved." : saveState === "error" ? "Error saving." : "Invalid."}
+              {saveState === "saving" ? "Saving…" : saveState === "saved" ? "Saved." : saveState === "error" ? "Error saving." : saveState === "conflict" ? "Conflict — review above." : "Invalid."}
             </span>
           )}
         </div>

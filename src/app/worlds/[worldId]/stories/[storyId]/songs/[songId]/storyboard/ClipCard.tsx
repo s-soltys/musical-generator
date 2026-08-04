@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { type SongClipDto } from "@/lib/api";
+import { pickLatest } from "@/lib/utils";
 import { Loader2, Trash2, Image as ImageIcon, Video, AlertCircle, RefreshCw, MoreVertical, Play } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -24,8 +25,8 @@ export function ClipCard({
   onGenerateVideo,
   onMediaError,
 }: ClipCardProps) {
-  const clipImage = clip.images?.[0];
-  const clipVideo = clip.videos?.[0];
+  const clipImage = pickLatest(clip.images ?? []);
+  const clipVideo = pickLatest(clip.videos ?? []);
 
   const isGeneratingImg = genState?.type === "image" && genState.status === "pending";
   const isGeneratingVid = genState?.type === "video" && genState.status === "pending";
@@ -38,6 +39,8 @@ export function ClipCard({
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    // Intentional reset of a controlled textarea when the server clip changes.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setDescription(clip.description);
     setIsVideoOpen(false);
   }, [clip.description]);

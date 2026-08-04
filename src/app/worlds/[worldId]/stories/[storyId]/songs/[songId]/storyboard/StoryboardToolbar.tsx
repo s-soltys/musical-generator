@@ -8,7 +8,6 @@ import { type SongSectionDto, type SongClipDto } from "@/lib/api";
 interface StoryboardToolbarProps {
   worldId: string;
   storyId: string;
-  songId: string;
   subtitles: string;
   sections: SongSectionDto[];
   clips: SongClipDto[];
@@ -26,7 +25,6 @@ interface StoryboardToolbarProps {
 export function StoryboardToolbar({
   worldId,
   storyId,
-  songId,
   subtitles,
   sections,
   clips,

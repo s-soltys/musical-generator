@@ -41,7 +41,36 @@ export const storyCreateSchema = z.object({
   selectedSongId: z.union([z.string().uuid(), z.null()]).optional(),
 });
 
-export const storyUpdateSchema = storyCreateSchema.partial();
+/**
+ * Optimistic-concurrency token for story autosave. The client echoes the story's
+ * `updatedAt` at the time of editing; the server rejects the PATCH with 409 when
+ * the row was modified since (see updateStory in lib/services/stories.ts).
+ * This field is consumed by the route and never written to the DB.
+ */
+export const storyUpdateSchema = storyCreateSchema.partial().extend({
+  expectedVersion: z.string().max(64).optional(),
+});
+
+/** A single storyboard section as saved on a song. */
+export const songSectionSchema = z.object({
+  startSeconds: z.number().nonnegative(),
+  endSeconds: z.number().nonnegative(),
+  description: z.string(),
+  mood: z.string(),
+  characters: z.string(),
+  scenes: z.string(),
+});
+
+/**
+ * Fields editable on an existing song. Includes `subtitles` (SRT) and `sections`
+ * so the storyboard editor's debounced autosave can persist them.
+ */
+export const songUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  archived: z.boolean().optional(),
+  subtitles: z.string().optional(),
+  sections: z.array(songSectionSchema).optional(),
+});
 
 export const songGenerateSchema = z.object({
   lengthSeconds: z

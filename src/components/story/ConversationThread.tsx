@@ -133,7 +133,7 @@ function Bubble({
                 </div>
                 {args.instructions && (
                   <div className="text-[var(--color-muted)] italic leading-snug">
-                    "{args.instructions}"
+                    &quot;{args.instructions}&quot;
                   </div>
                 )}
                 <div className="flex gap-2 mt-1">

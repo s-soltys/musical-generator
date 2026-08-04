@@ -2,13 +2,14 @@ import { randomUUID } from "node:crypto";
 import { db } from "@/db/client";
 import { worlds, characters, locations, stories, storyCharacters, storyLocations, storySongs, songClips, images, videos, settings as settingsTable, aiCalls, type ImageOwnerKind, type VideoOwnerKind } from "@/db/schema";
 import { eq, and, inArray, max, desc } from "drizzle-orm";
-import { loadImages } from "@/lib/server";
+import { loadImages, type HydratedImage } from "@/lib/server";
 import { putObject } from "@/lib/storage";
 import { imageToDataUrl, MAX_DATA_URL_IMAGE_BYTES } from "./images";
-import { callOpenRouter, callOpenRouterVideo, isOpenRouterImageSafetyError, type ChatMessage, type ChatPart } from "./openrouter";
+import { callOpenRouter, callOpenRouterVideo, isOpenRouterImageSafetyError, type ChatMessage, type ChatPart, type ChatImagePart } from "./openrouter";
 import { chooseVideoDuration, getModelForTask, getVideoModelConfig } from "./tasks";
 import { serializePromptForStorage } from "./song";
 import { GenerationError } from "./songScript";
+import { mapWithConcurrency } from "@/lib/utils";
 
 const GENERATED_VIDEO_EXT = "mp4";
 
@@ -157,7 +158,9 @@ export async function generateEntityImage(args: {
     {
       role: "user",
       content: [
-        ...imageParts.filter(p => (p as any).image_url.url),
+        ...imageParts.filter(
+          (p): p is ChatImagePart => p.type === "image_url" && Boolean(p.image_url.url)
+        ),
         { type: "text", text: prompt }
       ]
     }
@@ -215,7 +218,7 @@ export async function generateClipImage(args: {
   const [clip] = await db.select().from(songClips).where(eq(songClips.id, args.clipId));
   if (!clip) throw new GenerationError(404, "Clip not found");
 
-  const sections: any[] = (song.sections as any[]) || [];
+  const sections = song.sections ?? [];
   const section = sections[clip.sectionIndex];
   if (!section) throw new GenerationError(404, "Parent section not found for clip");
 
@@ -264,42 +267,75 @@ export async function generateClipImage(args: {
     ` | storyLocs=${storyLocs.length} matched=${mentionedLocs.length} effective=${effectiveLocs.length}`,
   );
 
-  // Collect labelled image parts: world mood, then each character, then each location
+  // Collect labelled image parts: world mood, then each character, then each location.
+  // Images are loaded in batched queries (one per owner kind) instead of one query
+  // per entity — with many story entities this cuts N+1 queries down to 3.
   const imageParts: ChatPart[] = [];
   const imageLabels: string[] = [];
 
   // 1. World Mood
   const moodImages = await loadImages("world_mood", world.id);
-  for (const img of moodImages.slice(0, 2)) {
-    const dataUrl = await imageToDataUrl({ s3Key: img.s3Key, mimeType: img.mimeType });
+
+  // 2+3. Character and location references — batched by owner kind, grouped in memory.
+  const charImages = effectiveChars.length
+    ? await loadImages(
+        "character",
+        effectiveChars.map((c) => c.id),
+      )
+    : [];
+  const locImages = effectiveLocs.length
+    ? await loadImages(
+        "location",
+        effectiveLocs.map((l) => l.id),
+      )
+    : [];
+
+  const groupByOwner = (images: HydratedImage[]) => {
+    const map = new Map<string, HydratedImage[]>();
+    for (const img of images) {
+      const list = map.get(img.ownerId) ?? [];
+      list.push(img);
+      map.set(img.ownerId, list);
+    }
+    return map;
+  };
+  const charImagesByOwner = groupByOwner(charImages);
+  const locImagesByOwner = groupByOwner(locImages);
+
+  const selectedReferences = [
+    ...moodImages.slice(0, 2).map((img) => ({
+      img,
+      label: `[World Mood Reference for "${world.name}"]`,
+    })),
+    ...effectiveChars.flatMap((char) =>
+      (charImagesByOwner.get(char.id) ?? [])
+        .slice(0, 2)
+        .map((img) => ({
+          img,
+          label: `[CHARACTER REFERENCE: "${char.name}" — the generated image MUST depict this character with the same visual identity, face, and appearance]`,
+        })),
+    ),
+    ...effectiveLocs.flatMap((loc) =>
+      (locImagesByOwner.get(loc.id) ?? [])
+        .slice(0, 1)
+        .map((img) => ({
+          img,
+          label: `[LOCATION REFERENCE: "${loc.name}" — use this as the visual basis for the environment]`,
+        })),
+    ),
+  ];
+
+  // Convert to data URLs with bounded concurrency: parallel enough to hide S3
+  // latency, but never holding every reference image in memory at once.
+  const converted = await mapWithConcurrency(selectedReferences, 4, async (ref) => {
+    const dataUrl = await imageToDataUrl({ s3Key: ref.img.s3Key, mimeType: ref.img.mimeType });
+    return { dataUrl, label: ref.label };
+  });
+
+  for (const { dataUrl, label } of converted) {
     if (dataUrl) {
       imageParts.push({ type: "image_url", image_url: { url: dataUrl } });
-      imageLabels.push(`[World Mood Reference for "${world.name}"]`);
-    }
-  }
-
-  // 2. Character reference images
-  const charIdSet = new Set(effectiveChars.map((c) => c.id));
-  for (const char of effectiveChars) {
-    const charImages = await loadImages("character", char.id);
-    for (const img of charImages.slice(0, 2)) {
-      const dataUrl = await imageToDataUrl({ s3Key: img.s3Key, mimeType: img.mimeType });
-      if (dataUrl) {
-        imageParts.push({ type: "image_url", image_url: { url: dataUrl } });
-        imageLabels.push(`[CHARACTER REFERENCE: "${char.name}" — the generated image MUST depict this character with the same visual identity, face, and appearance]`);
-      }
-    }
-  }
-
-  // 3. Location reference images
-  for (const loc of effectiveLocs) {
-    const locImages = await loadImages("location", loc.id);
-    for (const img of locImages.slice(0, 1)) {
-      const dataUrl = await imageToDataUrl({ s3Key: img.s3Key, mimeType: img.mimeType });
-      if (dataUrl) {
-        imageParts.push({ type: "image_url", image_url: { url: dataUrl } });
-        imageLabels.push(`[LOCATION REFERENCE: "${loc.name}" — use this as the visual basis for the environment]`);
-      }
+      imageLabels.push(label);
     }
   }
 

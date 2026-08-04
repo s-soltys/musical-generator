@@ -21,8 +21,17 @@ export async function PATCH(req: Request, { params }: Ctx) {
     return jsonError(400, "Invalid input", parsed.error.flatten());
   }
 
-  const success = await updateStory(worldId, storyId, parsed.data);
-  if (!success) return jsonError(404, "Story not found");
+  const { expectedVersion, ...data } = parsed.data;
+  const result = await updateStory(worldId, storyId, data, expectedVersion);
+
+  if (result === "not_found") return jsonError(404, "Story not found");
+
+  if (result === "conflict") {
+    const current = await getStoryById(worldId, storyId);
+    return jsonError(409, "Story was modified elsewhere. Reload to see the latest version, or overwrite.", {
+      current,
+    });
+  }
 
   const story = await getStoryById(worldId, storyId);
   if (!story) return jsonError(404, "Story not found");

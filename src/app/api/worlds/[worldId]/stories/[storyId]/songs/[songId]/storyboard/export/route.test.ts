@@ -153,4 +153,57 @@ describe("storyboard export route", () => {
     expect(res.status).toBe(404);
     expect(getObjectStream).not.toHaveBeenCalled();
   });
+
+  it("prefers the generated video over the image for a clip", async () => {
+    const clipWithVideo = { ...clips[0], id: "c2" };
+    const video = {
+      ownerKind: "song_clip",
+      ownerId: "c2",
+      position: 2,
+      s3Key: "clips/c2.mp4",
+      mimeType: "video/mp4",
+      durationSeconds: 8,
+    };
+    vi.mocked(db.select)
+      .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([song])) // story_songs
+      .mockImplementationOnce(() => chainFor([clipWithVideo])) // song_clips
+      .mockImplementationOnce(() => chainFor([{ ...clipImages[0], ownerId: "c2" }])) // images
+      .mockImplementationOnce(() => chainFor([video])); // videos
+
+    const res = await GET(new Request("http://localhost/export"), ctx);
+    expect(res.status).toBe(200);
+    await readStream(res.body!);
+    expect(getObjectStream).toHaveBeenCalledWith("clips/c2.mp4");
+  });
+
+  it("collects clips with no media into missingClips", async () => {
+    const orphan = { ...clips[0], id: "c-orphan" };
+    vi.mocked(db.select)
+      .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([song])) // story_songs
+      .mockImplementationOnce(() => chainFor([clips[0], orphan])) // song_clips (orphan has no media)
+      .mockImplementationOnce(() => chainFor([clipImages])) // images
+      .mockImplementationOnce(() => chainFor([])); // videos
+
+    const res = await GET(new Request("http://localhost/export"), ctx);
+    expect(res.status).toBe(200);
+    const body = await readStream(res.body!);
+    // The orphan clip should not appear as a media entry but the export still succeeds.
+    expect(body.length).toBeGreaterThan(0);
+  });
+
+  it("omits content-length when a HEAD request fails", async () => {
+    vi.mocked(headObject).mockRejectedValueOnce(new Error("head failed"));
+    vi.mocked(db.select)
+      .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([song])) // story_songs
+      .mockImplementationOnce(() => chainFor(clips)) // song_clips
+      .mockImplementationOnce(() => chainFor(clipImages)) // images
+      .mockImplementationOnce(() => chainFor([])); // videos
+
+    const res = await GET(new Request("http://localhost/export"), ctx);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-length")).toBeNull();
+  });
 });

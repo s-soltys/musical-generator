@@ -1,14 +1,21 @@
-import { eq, and } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db/client";
-import { stories, worlds, settings as settingsTable } from "@/db/schema";
+import { stories } from "@/db/schema";
+import { eq } from "drizzle-orm";
 import { getMessages, createMessage } from "@/lib/services/messages";
 import { generateLyrics } from "@/lib/ai/songScript";
 import { generateStorySong } from "@/lib/ai/song";
-import { callOpenRouter, OpenRouterError, type ChatMessage } from "@/lib/ai/openrouter";
+import { callOpenRouter, OpenRouterError, type ChatMessage, type ToolCall } from "@/lib/ai/openrouter";
 import { getModelForTask } from "@/lib/ai/tasks";
-import { jsonError } from "@/lib/server";
+import { getSettings } from "@/lib/ai/config";
 import { createAiCall } from "@/lib/services/aiLogs";
+import { parseBody, jsonError } from "@/lib/server";
+import {
+  loadDevelopContext,
+  buildDevelopSystemPrompt,
+  historyToChatMessages,
+  DEVELOP_WINDOW_SIZE,
+} from "@/lib/develop";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -22,25 +29,16 @@ const executeSchema = z.object({
 
 export async function POST(req: Request, { params }: Ctx) {
   const { worldId, storyId } = await params;
-  const body = await req.json().catch(() => null);
-  const parsed = executeSchema.safeParse(body);
-  if (!parsed.success) {
-    return jsonError(400, "Invalid input", parsed.error.flatten());
-  }
+  const parsed = parseBody(executeSchema, await req.json().catch(() => null));
+  if (!parsed.success) return parsed.response;
 
   const { toolCallId, approved } = parsed.data;
 
-  // Context loading
-  const [story] = await db
-    .select()
-    .from(stories)
-    .where(and(eq(stories.id, storyId), eq(stories.worldId, worldId)));
-  if (!story) return jsonError(404, "Story not found");
+  // Context loading (story scoped to its world + world ownership)
+  const ctx = await loadDevelopContext(worldId, storyId);
+  if (ctx instanceof Response) return ctx;
 
-  const [world] = await db.select().from(worlds).where(eq(worlds.id, worldId));
-  if (!world) return jsonError(404, "World not found");
-
-  const [config] = await db.select().from(settingsTable).limit(1);
+  const config = await getSettings();
   const apiKey = config?.openrouterApiKey?.trim();
   if (!apiKey) {
     return jsonError(400, "OpenRouter API key is not configured. Add one in settings.");
@@ -49,18 +47,11 @@ export async function POST(req: Request, { params }: Ctx) {
   // Fetch History to find the tool call
   const history = await getMessages(storyId);
 
-  // Window history to last N messages to control context size
-  const WINDOW_SIZE = 30;
-  const windowed = history.length > WINDOW_SIZE 
-    ? history.slice(-WINDOW_SIZE)
-    : history;
-
   // Find the assistant message containing this toolCallId
-  let targetCall: any = null;
+  let targetCall: ToolCall | null = null;
   for (const msg of history) {
     if (msg.role === "assistant" && msg.toolCalls) {
-      const calls = msg.toolCalls as any[];
-      const call = calls.find((c) => c.id === toolCallId);
+      const call = msg.toolCalls.find((c) => c.id === toolCallId);
       if (call) {
         targetCall = call;
         break;
@@ -90,7 +81,7 @@ export async function POST(req: Request, { params }: Ctx) {
         const res = await generateLyrics({
           worldId,
           storyId,
-          lengthSeconds: story.lengthSeconds,
+          lengthSeconds: ctx.story.lengthSeconds,
           instructions: args.instructions,
         });
         await db.update(stories).set({ lyrics: res.lyrics }).where(eq(stories.id, storyId));
@@ -100,7 +91,7 @@ export async function POST(req: Request, { params }: Ctx) {
         await generateStorySong({
           worldId,
           storyId,
-          lengthSeconds: story.lengthSeconds,
+          lengthSeconds: ctx.story.lengthSeconds,
         });
         toolResult = "MP3 generated successfully and added to the Songs panel.";
       } else {
@@ -119,61 +110,23 @@ export async function POST(req: Request, { params }: Ctx) {
     toolCallId: targetCall.id,
   });
 
-  // Now we need to ask the LLM to summarize the execution
-  let systemPrompt = [
-    `You are an expert songwriter and creative partner. You are helping the user write a song in the world of "${world.name}".`,
-    `World style: ${world.artStyle}`,
-    `Story name: ${story.name}`,
-    `Story description (DO NOT change this, just use it for inspiration): ${story.description}`,
-    `Target length: ${story.lengthSeconds}s`,
-    `Current lyrics length: ${story.lyrics?.length || 0} chars.`,
-    `Your job is to have a conversation with the user to brainstorm ideas, write and revise lyrics, and eventually generate an MP3.`,
-    `If the user asks to generate or revise lyrics, call 'generate_lyrics'.`,
-    `If the user says the lyrics are good and wants to hear the song, call 'generate_mp3'.`,
-    `Be conversational, creative, and lean into your expertise as a professional songwriter.`
-  ].join("\n");
-
-  if (history.length > WINDOW_SIZE) {
-    systemPrompt += `\n\nThe conversation history has been trimmed to the last ${WINDOW_SIZE} messages for context management.`;
-  }
-
-  const chatMessages: ChatMessage[] = [
+  // Ask the LLM to summarize the execution: rebuild history (windowed), then
+  // append the freshly saved tool message.
+  const { chatMessages, trimmed } = historyToChatMessages(history, DEVELOP_WINDOW_SIZE);
+  const systemPrompt = buildDevelopSystemPrompt(ctx.world, ctx.story, trimmed);
+  const messages: ChatMessage[] = [
     { role: "system", content: systemPrompt },
+    ...chatMessages,
+    { role: "tool", content: toolResult, tool_call_id: targetCall.id },
   ];
-
-  // Rebuild the history for the LLM
-  // Note: we need to include the freshly saved tool message too
-  for (const msg of windowed) {
-    if (msg.role === "user" || msg.role === "system") {
-      chatMessages.push({ role: msg.role, content: msg.content || "" });
-    } else if (msg.role === "assistant") {
-      chatMessages.push({
-        role: "assistant",
-        content: msg.content || null,
-        tool_calls: (msg.toolCalls as any) || undefined,
-      });
-    } else if (msg.role === "tool") {
-      chatMessages.push({
-        role: "tool",
-        content: msg.content || "",
-        tool_call_id: msg.toolCallId || "",
-      });
-    }
-  }
-  // append the new one
-  chatMessages.push({
-    role: "tool",
-    content: toolResult,
-    tool_call_id: targetCall.id,
-  });
 
   try {
     const callStart = Date.now();
     const result = await callOpenRouter({
       apiKey,
       model: getModelForTask("chat", config?.taskModels ?? {}),
-      messages: chatMessages,
-      // tools: TOOLS, // Not providing tools on the summarize step to prevent infinite loops, or provide them so it can call again? Usually we provide them.
+      messages,
+      // Not providing tools on the summarize step to prevent infinite loops.
     });
 
     if (result.usage.costUsd != null || result.usage.promptTokens != null) {
@@ -198,7 +151,7 @@ export async function POST(req: Request, { params }: Ctx) {
 
     return Response.json(
       { reply: result.text || "Done.", toolsExecuted: approved, lyrics: newLyrics },
-      { status: 200 }
+      { status: 200 },
     );
   } catch (err) {
     if (err instanceof OpenRouterError) {

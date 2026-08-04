@@ -1,14 +1,15 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db/client";
 import { stories } from "@/db/schema";
-import { getLyricsVersions } from "@/lib/services/lyricsVersions";
+import { countLyricsVersions, getLyricsVersions } from "@/lib/services/lyricsVersions";
 import { jsonError } from "@/lib/server";
+import { paginatedResponse, parsePagination } from "@/lib/pagination";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ worldId: string; storyId: string }> };
 
-export async function GET(_req: Request, { params }: Ctx) {
+export async function GET(req: Request, { params }: Ctx) {
   const { worldId, storyId } = await params;
 
   const [story] = await db
@@ -20,7 +21,12 @@ export async function GET(_req: Request, { params }: Ctx) {
     return jsonError(404, "Story not found");
   }
 
-  const versions = await getLyricsVersions(storyId);
+  const pagination = parsePagination(new URL(req.url).searchParams);
+  const versions = await getLyricsVersions(storyId, pagination ?? undefined);
 
-  return Response.json(versions);
+  // Legacy shape (no `limit` param): plain array, fully backward compatible.
+  if (!pagination) return Response.json(versions);
+
+  const total = await countLyricsVersions(storyId);
+  return Response.json(paginatedResponse(versions, total, pagination));
 }

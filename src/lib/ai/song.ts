@@ -14,7 +14,6 @@ import {
   aiCalls,
 } from "@/db/schema";
 import { putObject } from "@/lib/storage";
-import { imageToDataUrl } from "./images";
 import { callOpenRouterAudio, type ChatMessage, type ChatPart } from "./openrouter";
 import { getModelForTask } from "./tasks";
 import { GenerationError } from "./songScript";

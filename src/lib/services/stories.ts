@@ -118,6 +118,8 @@ export async function createStory(
   });
 }
 
+export type StoryUpdateResult = "ok" | "not_found" | "conflict";
+
 export async function updateStory(
   worldId: string,
   storyId: string,
@@ -130,17 +132,31 @@ export async function updateStory(
     locationIds?: string[];
     selectedSongId?: string | null;
   },
-) {
+  expectedVersion?: string,
+): Promise<StoryUpdateResult> {
   const { characterIds, locationIds, ...storyFields } = data;
 
-  const result = await db.transaction(async (tx) => {
+  return db.transaction(async (tx) => {
+    // Optimistic concurrency: when the client supplies the version it last saw,
+    // reject with "conflict" if the row was modified since (another tab, an AI
+    // tool, etc.). The route turns this into a 409 so the UI can offer
+    // reload/overwrite instead of silently clobbering remote changes.
+    if (expectedVersion) {
+      const [current] = await tx
+        .select({ updatedAt: stories.updatedAt })
+        .from(stories)
+        .where(and(eq(stories.id, storyId), eq(stories.worldId, worldId)));
+      if (!current) return "not_found";
+      if (current.updatedAt.toISOString() !== expectedVersion) return "conflict";
+    }
+
     if (Object.keys(storyFields).length > 0) {
       const [updated] = await tx
         .update(stories)
         .set({ ...storyFields, updatedAt: new Date() })
         .where(and(eq(stories.id, storyId), eq(stories.worldId, worldId)))
         .returning();
-      if (!updated) return null;
+      if (!updated) return "not_found";
 
       if (storyFields.lyrics !== undefined) {
         const [lastVersion] = await tx
@@ -175,7 +191,7 @@ export async function updateStory(
         .select({ id: stories.id })
         .from(stories)
         .where(and(eq(stories.id, storyId), eq(stories.worldId, worldId)));
-      if (!exists) return null;
+      if (!exists) return "not_found";
     }
 
     if (characterIds) {
@@ -197,10 +213,8 @@ export async function updateStory(
         );
       }
     }
-    return true;
+    return "ok";
   });
-
-  return result;
 }
 
 export async function deleteStory(worldId: string, storyId: string) {

@@ -12,7 +12,6 @@ import {
   aiCalls,
 } from "@/db/schema";
 import { callOpenRouter, type ChatMessage, type ChatPart } from "./openrouter";
-import { imageToDataUrl } from "./images";
 import { getModelForTask } from "./tasks";
 import { serializePromptForStorage } from "./song";
 

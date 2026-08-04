@@ -77,8 +77,14 @@ export async function POST(req: Request) {
   if (typeof fileType !== "string" || !ALLOWED.includes(fileType)) {
     return jsonError(415, `Unsupported file type: ${fileType}`);
   }
-  if (typeof fileSize !== "number" || fileSize > MAX_BYTES) {
-    return jsonError(413, `File too large or invalid size`);
+  // Enforce a real, positive byte count. The value is baked into the presigned
+  // URL's signature (Content-Length), so a PUT with a different body size will
+  // be rejected by S3 with SignatureDoesNotMatch.
+  if (typeof fileSize !== "number" || !Number.isInteger(fileSize) || fileSize <= 0) {
+    return jsonError(400, "fileSize must be a positive integer (bytes)");
+  }
+  if (fileSize > MAX_BYTES) {
+    return jsonError(413, `File too large (max ${MAX_BYTES} bytes)`);
   }
 
   const kind = ownerKindParse.data;
@@ -105,8 +111,9 @@ export async function POST(req: Request) {
     position,
   });
 
-  // Generate presigned URLs
-  const uploadUrl = await presignedPutUrl(key, fileType);
+  // Generate presigned URLs — Content-Length is signed so the upload size is
+  // enforced by S3 itself (see storage.presignedPutUrl).
+  const uploadUrl = await presignedPutUrl(key, fileType, 3600, fileSize);
   const getUrl = await presignedGetUrl(key);
 
   return Response.json(

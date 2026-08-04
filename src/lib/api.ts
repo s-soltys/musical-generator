@@ -76,6 +76,7 @@ export type StoryDto = {
   locationIds?: string[];
   moodImages?: ImageDto[];
   selectedSongId?: string | null;
+  updatedAt: string;
 };
 
 export type StoryLyricsVersionDto = {
@@ -155,4 +156,20 @@ export type AiCallDto = {
   createdAt: string;
 };
 
-export type { DevelopResponse } from "@/components/story/types";
+export type DevelopRequest = {
+  message: string;
+};
+
+export type ExecuteToolRequest = {
+  toolCallId: string;
+  approved: boolean;
+};
+
+export type DevelopResponse = {
+  /** The AI's conversational reply */
+  reply: string;
+  /** True if the AI executed any tools (so the client can refresh data) */
+  toolsExecuted?: boolean;
+  /** Newly generated lyrics, if any */
+  lyrics?: string;
+};

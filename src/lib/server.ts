@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
+import { z } from "zod";
 import { db } from "@/db/client";
 import { images, type ImageOwnerKind } from "@/db/schema";
 import { presignedGetUrl } from "@/lib/storage";
@@ -75,6 +76,47 @@ export function jsonError(status: number, message: string, details?: unknown) {
     status,
     headers: { "content-type": "application/json" },
   });
+}
+
+/**
+ * Parse a request body with a zod schema, returning the typed data or a
+ * pre-built 400 `Response`. Replaces the per-route boilerplate:
+ * `req.json().catch(() => null)` + `schema.safeParse()` + `jsonError(400, ...)`.
+ */
+export function parseBody<S extends z.ZodTypeAny>(
+  schema: S,
+  body: unknown,
+): { success: true; data: z.infer<S> } | { success: false; response: Response } {
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) {
+    return { success: false, response: jsonError(400, "Invalid input", parsed.error.flatten()) };
+  }
+  return { success: true, data: parsed.data };
+}
+
+/** Group hydrated items by their polymorphic `ownerId`. */
+export function groupByOwner<T extends { ownerId: string }>(items: T[]): Map<string, T[]> {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const bucket = map.get(item.ownerId);
+    if (bucket) bucket.push(item);
+    else map.set(item.ownerId, [item]);
+  }
+  return map;
+}
+
+/**
+ * Load and presign images for a set of owners, grouped by `ownerId`.
+ * Consolidates the identical loadImages + Map group-by-ownerId hydration loop
+ * that was previously repeated in the worlds/stories/characters/locations/clips
+ * services. Empty owner lists short-circuit without a DB query.
+ */
+export async function hydrateImages(
+  ownerKind: ImageOwnerKind,
+  ownerIds: string[],
+): Promise<Map<string, HydratedImage[]>> {
+  if (ownerIds.length === 0) return new Map();
+  return groupByOwner(await loadImages(ownerKind, ownerIds));
 }
 
 export function isUniqueViolation(err: unknown): boolean {

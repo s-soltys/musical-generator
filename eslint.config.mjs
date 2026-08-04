@@ -14,9 +14,12 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     "coverage/**",
     "src/db/migrations/**",
+    // Throwaway debug scripts (DB connection-string probes). Kept out of the
+    // app build but linted as part of the repo — exclude so they don't trip
+    // the ESM/no-require-imports rules.
+    "test-db.js",
+    "test-or.js",
   ]),
-]);
-
   // Relax no-explicit-any for test files
   {
     files: ["**/*.test.ts", "**/*.test.tsx", "**/*.spec.ts", "**/*.spec.tsx"],

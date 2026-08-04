@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type StorySongDto, type SongSectionDto, type SongClipDto, type VideoDto } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
 import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { StoryboardToolbar } from "./StoryboardToolbar";
 import { StoryboardPreview } from "./StoryboardPreview";
@@ -24,6 +25,8 @@ export default function StoryboardPage() {
   const [currentTime, setCurrentTime] = useState(0);
   const [clipGenStates, setClipGenStates] = useState<Record<string, { type: "image" | "video"; status: "pending" | "success" | "error"; error?: string }>>({});
   const [isPollingClips, setIsPollingClips] = useState(false);
+  /** Optional audio language hint for transcription. Empty = let the model auto-detect. */
+  const [subtitleLanguage, setSubtitleLanguage] = useState("");
 
   const songQuery = useQuery({
     queryKey: queryKeys.story.songs(songId),
@@ -42,7 +45,7 @@ export default function StoryboardPage() {
     staleTime: 30 * 60 * 1000,
     refetchInterval: isPollingClips ? 5000 : 45 * 60 * 1000,
   });
-  const clips = clipsQuery.data || [];
+  const clips = useMemo(() => clipsQuery.data || [], [clipsQuery.data]);
 
   const generateBulkImages = useMutation({
     mutationFn: () =>
@@ -113,7 +116,10 @@ export default function StoryboardPage() {
 
   const transcribe = useMutation({
     mutationFn: () =>
-      api.post(`/api/worlds/${worldId}/stories/${storyId}/songs/${songId}/transcribe`, {}),
+      api.post(
+        `/api/worlds/${worldId}/stories/${storyId}/songs/${songId}/transcribe`,
+        subtitleLanguage ? { language: subtitleLanguage } : {},
+      ),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.story.songs(songId) });
       qc.invalidateQueries({ queryKey: queryKeys.story.songs(storyId) });
@@ -122,6 +128,8 @@ export default function StoryboardPage() {
 
   useEffect(() => {
     if (song) {
+      // Sync the locally-editable subtitle/section state when the song loads.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setSubtitles(song.subtitles || "");
       setSections(song.sections || []);
     }
@@ -138,12 +146,14 @@ export default function StoryboardPage() {
       }, 1000);
       return () => clearTimeout(timer);
     }
-  }, [subtitles, sections, song, update.mutate]);
+  }, [subtitles, sections, song, update]);
 
   useEffect(() => {
     if (isPollingClips) {
       const clipsWithoutImages = clips.filter((c) => !c.images || c.images.length === 0);
       if (clipsWithoutImages.length === 0) {
+        // Stop the polling effect the moment all clips have media.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
         setIsPollingClips(false);
       }
 
@@ -343,6 +353,36 @@ export default function StoryboardPage() {
     clipsQuery.refetch();
   }, [clipsQuery]);
 
+  // Failed pipeline operations with a Retry affordance (per-clip image/video
+  // failures are handled inline on the clip cards; those only surface here as text).
+  const failedOps = [
+    { id: "transcribe" as const, label: "Transcription", error: transcribe.error },
+    { id: "analyze" as const, label: "Storyboard analysis", error: analyze.error },
+    { id: "autosave" as const, label: "Autosave", error: update.error },
+    { id: "bulk" as const, label: "Bulk image generation", error: generateBulkImages.error },
+    { id: "video" as const, label: "Video generation", error: generateVideo.error },
+    { id: "image" as const, label: "Image generation", error: generateSingleImage.error },
+  ].filter((op) => op.error);
+
+  const retryFailedOp = useCallback(
+    (id: string) => {
+      if (id === "transcribe") transcribe.mutate();
+      else if (id === "analyze") analyze.mutate();
+      else if (id === "autosave") update.mutate({ subtitles, sections });
+      else if (id === "bulk") generateBulkImages.mutate();
+    },
+    [transcribe, analyze, update, generateBulkImages, subtitles, sections],
+  );
+
+  const dismissErrors = useCallback(() => {
+    transcribe.reset();
+    analyze.reset();
+    update.reset();
+    generateBulkImages.reset();
+    generateVideo.reset();
+    generateSingleImage.reset();
+  }, [transcribe, analyze, update, generateBulkImages, generateVideo, generateSingleImage]);
+
   const isSaving = update.isPending;
   const isTranscribing = transcribe.isPending;
   const isAnalyzing = analyze.isPending;
@@ -355,7 +395,6 @@ export default function StoryboardPage() {
       <StoryboardToolbar
         worldId={worldId}
         storyId={storyId}
-        songId={songId}
         subtitles={subtitles}
         sections={sections}
         clips={clips}
@@ -430,6 +469,27 @@ export default function StoryboardPage() {
                   isSubtitlesOpen ? "max-h-64 border-t border-[var(--color-border)]/20 p-3" : "max-h-0 opacity-0 overflow-hidden"
                 }`}
               >
+                <div className="mb-2 flex items-center gap-2">
+                  <label
+                    htmlFor="subtitle-language"
+                    className="font-mono text-[9px] uppercase tracking-widest text-[var(--color-muted)] shrink-0"
+                  >
+                    Audio language
+                  </label>
+                  <select
+                    id="subtitle-language"
+                    value={subtitleLanguage}
+                    onChange={(e) => setSubtitleLanguage(e.target.value)}
+                    className="bg-transparent text-[10px] font-mono text-[var(--color-fg)] outline-none border-b border-transparent hover:border-[var(--color-border)] cursor-pointer pb-0.5"
+                  >
+                    <option value="">Auto</option>
+                    {["English", "Spanish", "French", "German", "Polish", "Portuguese", "Italian", "Dutch", "Ukrainian", "Japanese", "Korean", "Chinese"].map((lang) => (
+                      <option key={lang} value={lang} className="bg-[var(--color-surface)]">
+                        {lang}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <textarea
                   value={subtitles}
                   onChange={(e) => setSubtitles(e.target.value)}
@@ -441,12 +501,44 @@ export default function StoryboardPage() {
             </div>
 
             {/* Errors display */}
-            {(analyze.error || transcribe.error || generateVideo.error || generateSingleImage.error || generateBulkImages.error) && (
-              <div className="p-3 bg-[var(--color-danger)]/10 border border-[var(--color-danger)]/30 rounded-xl text-[11px] text-[var(--color-danger)] space-y-1">
-                <p className="font-semibold uppercase tracking-wider font-mono text-[9px]">Operation Failed</p>
-                <p>
-                  {((analyze.error || transcribe.error || generateVideo.error || generateSingleImage.error || generateBulkImages.error) as Error)?.message || "An error occurred."}
-                </p>
+            {failedOps.length > 0 && (
+              <div
+                role="alert"
+                className="p-3 bg-[var(--color-danger)]/10 border border-[var(--color-danger)]/30 rounded-xl text-[11px] text-[var(--color-danger)] space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold uppercase tracking-wider font-mono text-[9px]">
+                    Operation Failed
+                  </p>
+                  <button
+                    type="button"
+                    onClick={dismissErrors}
+                    aria-label="Dismiss errors"
+                    className="text-[var(--color-danger)]/70 hover:text-[var(--color-danger)] cursor-pointer text-xs leading-none"
+                  >
+                    ✕
+                  </button>
+                </div>
+                {failedOps.map((op) => (
+                  <div key={op.id} className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-mono text-[9px] uppercase tracking-wider opacity-80">
+                        {op.label}
+                      </p>
+                      <p className="break-words">{op.error?.message || "An error occurred."}</p>
+                    </div>
+                    {["transcribe", "analyze", "autosave", "bulk"].includes(op.id) && (
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => retryFailedOp(op.id)}
+                        className="shrink-0 cursor-pointer"
+                      >
+                        Retry
+                      </Button>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -482,7 +574,7 @@ export default function StoryboardPage() {
                     No sections analyzed yet
                   </p>
                   <p className="text-[10px] text-[var(--color-muted)]/40 mt-1 max-w-xs">
-                    Run "Analyze Storyboard" in the pipeline stepper to generate sections.
+                    Run &quot;Analyze Storyboard&quot; in the pipeline stepper to generate sections.
                   </p>
                 </div>
               )}

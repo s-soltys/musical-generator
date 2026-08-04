@@ -3,8 +3,13 @@ import { db } from "@/db/client";
 import { images, songClips, stories, storySongs, videos } from "@/db/schema";
 import type { SongSection } from "@/db/schema";
 import { jsonError } from "@/lib/server";
-import { getObjectBuffer } from "@/lib/storage";
-import { createZip, type ZipEntry } from "@/lib/zip";
+import { getObjectStream, headObject } from "@/lib/storage";
+import { pickLatest } from "@/lib/utils";
+import {
+  createZipStream,
+  zipStreamContentLength,
+  type ZipStreamEntry,
+} from "@/lib/zip";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -61,29 +66,36 @@ export async function GET(_req: Request, { params }: Ctx) {
   const songExt = extensionFor(song.s3Key, song.mimeType, "mp3");
   const songPath = `music/${safeName(song.name)}.${songExt}`;
   const songDuration = timelineDuration(song);
-  const zipEntries: ZipEntry[] = [
-    { path: songPath, data: await getObjectBuffer(song.s3Key) },
-  ];
 
-  // Fetch all media concurrently. A sequential fetch makes larger exports
-  // exceed Cloudflare's request timeout once a storyboard has many clips.
-  const mediaBuffers = new Map<string, Uint8Array>();
-  const mediaToFetch = new Map<string, string>();
+  // The ZIP is emitted as a stream, so we can't know per-entry sizes while
+  // writing. Cheap HEAD requests collected up front let us send an exact
+  // Content-Length for accurate browser download progress. If any size is
+  // unknown (HEAD fails or no Content-Length), we fall back to chunked
+  // transfer encoding entirely — still a fully valid streamed ZIP.
+  const sizeByKey = new Map<string, number>();
+  const mediaToSize = new Set<string>([song.s3Key]);
   for (const clip of clips) {
-    const video = clipVideos
-      .filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id)
-      .sort((a, b) => b.position - a.position)[0];
-    const image = clipImages
-      .filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id)
-      .sort((a, b) => b.position - a.position)[0];
-    const media = video ?? image;
-    if (media) mediaToFetch.set(media.s3Key, media.s3Key);
+    const selection = latestClipMedia(clip, clipVideos, clipImages);
+    if (selection) mediaToSize.add(selection.media.s3Key);
   }
   await Promise.all(
-    [...mediaToFetch.values()].map(async (key) => {
-      mediaBuffers.set(key, await getObjectBuffer(key));
+    [...mediaToSize].map(async (key) => {
+      try {
+        const { contentLength } = await headObject(key);
+        if (contentLength != null) sizeByKey.set(key, contentLength);
+      } catch {
+        // Missing size only means we omit Content-Length, not the entry.
+      }
     }),
   );
+
+  const zipEntries: ZipStreamEntry[] = [
+    {
+      path: songPath,
+      stream: () => getObjectStream(song.s3Key),
+      sizeBytes: sizeByKey.get(song.s3Key),
+    },
+  ];
 
   const exportClips: ExportClip[] = [];
   const missingClips: Array<{ id: string; description: string; sectionIndex: number }> = [];
@@ -100,15 +112,9 @@ export async function GET(_req: Request, { params }: Ctx) {
       continue;
     }
 
-    const video = clipVideos
-      .filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id)
-      .sort((a, b) => b.position - a.position)[0];
-    const image = clipImages
-      .filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id)
-      .sort((a, b) => b.position - a.position)[0];
-    const media = video ?? image;
+    const selection = latestClipMedia(clip, clipVideos, clipImages);
 
-    if (!media) {
+    if (!selection) {
       missingClips.push({
         id: clip.id,
         description: clip.description,
@@ -117,11 +123,11 @@ export async function GET(_req: Request, { params }: Ctx) {
       continue;
     }
 
-    const kind = video ? "video" : "image";
+    const { media, kind } = selection;
     const blockStart = section.startSeconds;
     const blockDuration = Math.max(1, section.endSeconds - section.startSeconds);
     const mediaDuration =
-      kind === "video" ? video?.durationSeconds || Math.min(blockDuration, 8) : blockDuration;
+      kind === "video" ? media.durationSeconds || Math.min(blockDuration, 8) : blockDuration;
     const lane = (lanesByStart.get(blockStart) ?? 0) + 1;
     lanesByStart.set(blockStart, lane);
 
@@ -131,16 +137,11 @@ export async function GET(_req: Request, { params }: Ctx) {
     ).padStart(2, "0")}-${safeName(clip.description).slice(0, 48)}.${ext}`;
     const zipPath = `clips/${fileName}`;
 
-    const mediaBuffer = mediaBuffers.get(media.s3Key);
-    if (!mediaBuffer) {
-      missingClips.push({
-        id: clip.id,
-        description: clip.description,
-        sectionIndex: clip.sectionIndex,
-      });
-      continue;
-    }
-    zipEntries.push({ path: zipPath, data: mediaBuffer });
+    zipEntries.push({
+      path: zipPath,
+      stream: () => getObjectStream(media.s3Key),
+      sizeBytes: sizeByKey.get(media.s3Key),
+    });
     exportClips.push({
       id: clip.id,
       name: fileName,
@@ -203,14 +204,14 @@ export async function GET(_req: Request, { params }: Ctx) {
     ].join("\n"),
   });
 
-  const zip = createZip(zipEntries);
-  return new Response(new Uint8Array(zip), {
-    headers: {
-      "content-type": "application/zip",
-      "content-disposition": `attachment; filename="${baseName}.zip"`,
-      "content-length": zip.length.toString(),
-    },
-  });
+  const headers: Record<string, string> = {
+    "content-type": "application/zip",
+    "content-disposition": `attachment; filename="${baseName}.zip"`,
+  };
+  const contentLength = zipStreamContentLength(zipEntries);
+  if (contentLength != null) headers["content-length"] = contentLength.toString();
+
+  return new Response(createZipStream(zipEntries), { headers });
 }
 
 function buildFcpxml(args: {
@@ -308,4 +309,26 @@ function xmlEscape(value: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+/**
+ * Picks the best media for a clip: the NEWEST generated video if one exists
+ * (highest position), otherwise the NEWEST generated image. Videos take
+ * precedence over stills (asset hierarchy), matching what the storyboard
+ * preview shows.
+ */
+function latestClipMedia(
+  clip: { id: string },
+  clipVideos: Array<{ ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null; durationSeconds: number | null }>,
+  clipImages: Array<{ ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null }>,
+): { media: { s3Key: string; mimeType: string | null; durationSeconds?: number | null }; kind: "video" | "image" } | null {
+  const video = pickLatest(
+    clipVideos.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id),
+  );
+  const image = pickLatest(
+    clipImages.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id),
+  );
+  if (video) return { media: video, kind: "video" };
+  if (image) return { media: image, kind: "image" };
+  return null;
 }

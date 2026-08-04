@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import { type SongSectionDto, type SongClipDto } from "@/lib/api";
+import { pickLatest } from "@/lib/utils";
 import { Music } from "lucide-react";
 
 interface StoryboardPreviewProps {
@@ -45,8 +46,8 @@ export function StoryboardPreview({
     return sectionClips[clipIndex];
   }, [clips, activeSectionIndex, activeSection, currentTime]);
 
-  const clipImage = activeClip?.images?.[0];
-  const clipVideo = activeClip?.videos?.[0];
+  const clipImage = pickLatest(activeClip?.images ?? []);
+  const clipVideo = pickLatest(activeClip?.videos ?? []);
 
   const formatSeconds = (totalSeconds: number) => {
     const mins = Math.floor(totalSeconds / 60);

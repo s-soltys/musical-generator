@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { ImageIcon, Trash2 } from "lucide-react";
 import { api, type WorldDto } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";

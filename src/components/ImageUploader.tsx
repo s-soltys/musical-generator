@@ -70,9 +70,18 @@ export function ImageUploader({
             body: file,
           });
           if (!res.ok) {
+            // The presigned URL is Content-Length-bound, so a size mismatch is
+            // rejected by S3 here. Remove the just-created row so we don't leak
+            // an image entry that has no object behind it.
+            await api.del(`/api/uploads?id=${presign.image.id}`).catch(() => {});
             throw new Error(`S3 upload failed for ${file.name}`);
           }
-          return presign.image;
+          // Post-upload verification: the server HEADs the object and confirms
+          // its size matches what we declared before the image is kept.
+          const verified = await api.post<{ image: ImageDto }>("/api/uploads", {
+            id: presign.image.id,
+          });
+          return verified.image;
         }),
       );
       onChange?.([...items, ...uploaded]);

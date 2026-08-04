@@ -9,11 +9,8 @@ export type ChatAudioPart = {
 };
 export type ChatPart = ChatTextPart | ChatImagePart | ChatAudioPart;
 
-export type ToolCall = {
-  id: string;
-  type: "function";
-  function: { name: string; arguments: string };
-};
+import type { ToolCall } from "@/db/schema";
+export type { ToolCall } from "@/db/schema";
 
 export type ChatMessage =
   | { role: "system"; content: string }
@@ -68,9 +65,18 @@ export type OpenRouterVideoResult = {
   jobId: string;
 };
 
+type TranscriptionResponse = {
+  choices?: {
+    message?: {
+      content?: string | Array<{ type?: string; text?: string }>;
+    };
+  }[];
+  text?: string;
+  segments?: Array<{ start: number; end: number; text: string }>;
+  usage?: unknown;
+};
+
 const ENDPOINT = "https://openrouter.ai/api/v1/chat/completions";
-const TRANSCRIPTION_ENDPOINT =
-  "https://openrouter.ai/api/v1/audio/transcriptions";
 const VIDEO_ENDPOINT = "https://openrouter.ai/api/v1/videos";
 
 export async function callOpenRouter(args: {
@@ -128,7 +134,9 @@ export async function callOpenRouter(args: {
 
   const text = extractText(data);
   const images = extractImages(data);
-  const tool_calls = (data as any)?.choices?.[0]?.message?.tool_calls;
+  const tool_calls = (data as {
+    choices?: { message?: { tool_calls?: ToolCall[] } }[];
+  })?.choices?.[0]?.message?.tool_calls;
 
   if (!text && images.length === 0 && (!tool_calls || tool_calls.length === 0)) {
     throw new OpenRouterError(
@@ -150,6 +158,15 @@ export async function transcribeAudio(args: {
   prompt?: string;
   signal?: AbortSignal;
 }): Promise<OpenRouterTranscriptionResult> {
+  // The chat-completions transcription path carries the language hint inside the
+  // user text part (top-level `language` is not accepted by chat completions).
+  const userText = [
+    args.prompt ?? "Transcribe this audio verbatim.",
+    args.language ? `Language: ${args.language}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
   const res = await fetch(ENDPOINT, {
     method: "POST",
     headers: {
@@ -163,7 +180,7 @@ export async function transcribeAudio(args: {
         role: "user",
         content: [
           { type: "input_audio", input_audio: { data: args.audioBase64, format: args.format } },
-          { type: "text", text: args.prompt ?? "Transcribe this audio verbatim." },
+          { type: "text", text: userText },
         ],
       }],
       max_tokens: 4000,
@@ -180,7 +197,7 @@ export async function transcribeAudio(args: {
     );
   }
 
-  let data: any;
+  let data: TranscriptionResponse;
   try {
     data = JSON.parse(raw);
   } catch {
@@ -196,14 +213,14 @@ export async function transcribeAudio(args: {
     ? messageContent
     : Array.isArray(messageContent)
       ? messageContent
-          .filter((part: any) => part?.type === "text" && typeof part.text === "string")
-          .map((part: any) => part.text)
+          .filter((part) => part?.type === "text" && typeof part.text === "string")
+          .map((part) => part.text)
           .join("\n")
       : data.text || "";
 
   return {
     text,
-    segments: data.segments?.map((s: any) => ({
+    segments: data.segments?.map((s) => ({
       start: s.start,
       end: s.end,
       text: s.text,
@@ -259,7 +276,7 @@ export async function callOpenRouterAudio(args: {
     completionTokens: null,
     costUsd: null,
   };
-  const seenJson: any[] = []; // to help debug
+  const seenJson: unknown[] = []; // to help debug
 
   function handleEvent(raw: string) {
     const lines = raw
@@ -269,17 +286,21 @@ export async function callOpenRouterAudio(args: {
       .map((line) => line.slice(5).trim());
     for (const line of lines) {
       if (!line || line === "[DONE]") continue;
-      let parsed: any;
+      let parsed: unknown;
       try {
         parsed = JSON.parse(line);
       } catch {
         continue;
       }
       seenJson.push(parsed);
-      const audio = parsed.choices?.[0]?.delta?.audio;
+      const sse = parsed as {
+        choices?: { delta?: { audio?: { data?: string; transcript?: string } } }[];
+        usage?: unknown;
+      };
+      const audio = sse.choices?.[0]?.delta?.audio;
       if (audio?.data) audioChunks.push(audio.data);
       if (audio?.transcript) transcript += audio.transcript;
-      if (parsed.usage) usage = extractUsage(parsed);
+      if (sse.usage) usage = extractUsage(sse);
     }
   }
 

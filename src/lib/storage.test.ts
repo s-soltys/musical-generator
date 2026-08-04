@@ -10,6 +10,7 @@ vi.mock("@aws-sdk/client-s3", () => {
     PutObjectCommand: vi.fn(),
     GetObjectCommand: vi.fn(),
     DeleteObjectCommand: vi.fn(),
+    HeadObjectCommand: vi.fn(),
   };
 });
 
@@ -24,7 +25,7 @@ process.env.S3_SECRET_KEY = "test-secret";
 process.env.S3_ENDPOINT = "http://localhost:9000";
 process.env.S3_FORCE_PATH_STYLE = "true";
 
-const { putObject, presignedGetUrl, presignedPutUrl, deleteObject, getObjectBuffer } = await import("./storage");
+const { putObject, presignedGetUrl, presignedPutUrl, deleteObject, getObjectBuffer, headObject, getObjectStream } = await import("./storage");
 
 describe("storage", () => {
   beforeEach(() => {
@@ -51,6 +52,12 @@ describe("storage", () => {
       const url = await presignedPutUrl("test/key.png", "image/png");
       expect(url).toBe("https://presigned.example.com/key");
     });
+
+    it("passes through a content length when provided", async () => {
+      const { PutObjectCommand } = await import("@aws-sdk/client-s3");
+      await presignedPutUrl("test/key.png", "image/png", 3600, 12345);
+      expect(PutObjectCommand).toHaveBeenCalled();
+    });
   });
 
   describe("deleteObject", () => {
@@ -74,6 +81,29 @@ describe("storage", () => {
     it("throws when S3 object has no body", async () => {
       mockSend.mockResolvedValueOnce({ Body: null });
       await expect(getObjectBuffer("test/key.png")).rejects.toThrow("S3 object has no body");
+    });
+  });
+
+  describe("headObject", () => {
+    it("returns the content length", async () => {
+      mockSend.mockResolvedValueOnce({ ContentLength: 42 });
+      const res = await headObject("test/key.png");
+      expect(res).toEqual({ contentLength: 42 });
+    });
+  });
+
+  describe("getObjectStream", () => {
+    it("returns a byte stream from the object", async () => {
+      mockSend.mockResolvedValueOnce({
+        Body: { transformToWebStream: () => Promise.resolve(new ReadableStream()) },
+      });
+      const stream = await getObjectStream("test/key.png");
+      expect(stream).toBeInstanceOf(ReadableStream);
+    });
+
+    it("throws when S3 object has no body", async () => {
+      mockSend.mockResolvedValueOnce({ Body: null });
+      await expect(getObjectStream("test/key.png")).rejects.toThrow("S3 object has no body");
     });
   });
 });

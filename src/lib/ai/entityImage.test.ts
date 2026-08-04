@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { vi, describe, it, expect, beforeEach } from "vitest";
 
 const mockDbSelect = vi.hoisted(() => vi.fn());
@@ -404,6 +405,72 @@ describe("Entity Image utilities", () => {
         generateClipImage({ worldId: "w1", storyId: "s1", songId: "song1", clipId: "c1" }),
       ).rejects.toThrow("OpenRouter API key missing");
     });
+
+    it("successfully generates a clip image using references and returns its URL", async () => {
+      const world = { id: "w1", name: "Test World", artStyle: "Cyberpunk", description: "A world" };
+      const story = { id: "s1", name: "Story", description: "A story" };
+      const songWithSection = {
+        id: "song1",
+        sections: [
+          {
+            startSeconds: 0,
+            endSeconds: 10,
+            description: "Base",
+            mood: "epic",
+            characters: "Alice",
+            scenes: "The tower",
+          },
+        ],
+      };
+      const clip = { id: "c1", songId: "song1", sectionIndex: 0, description: "Render this" };
+      const character = { id: "ch1", name: "Alice", description: "Hero" };
+      const location = { id: "lo1", name: "Tower", description: "Tall" };
+
+      let callCount = 0;
+      mockDbSelect.mockImplementation(() => {
+        callCount++;
+        switch (callCount) {
+          case 1: return { from: vi.fn(() => ({ limit: vi.fn().mockResolvedValue([{ openrouterApiKey: "sk-test", taskModels: {} }]) })) };
+          case 2: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([world]) })) };
+          case 3: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([story]) })) };
+          case 4: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([songWithSection]) })) };
+          case 5: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([clip]) })) };
+          case 6: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([{ characterId: "ch1" }]) })) };
+          case 7: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([{ locationId: "lo1" }]) })) };
+          case 8: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([character]) })) };
+          case 9: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([location]) })) };
+          default: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([]) })) };
+        }
+      });
+
+      mockLoadImages.mockImplementation((kind: string) => {
+        if (kind === "world_mood") {
+          return Promise.resolve([{ id: "m1", s3Key: "w/mood.png", mimeType: "image/png", ownerId: "w1" }]);
+        }
+        if (kind === "character") {
+          return Promise.resolve([{ id: "ci1", s3Key: "ch/ch1.png", mimeType: "image/png", ownerId: "ch1" }]);
+        }
+        return Promise.resolve([{ id: "li1", s3Key: "lo/lo1.png", mimeType: "image/png", ownerId: "lo1" }]);
+      });
+      mockImageToDataUrl.mockResolvedValue("data:image/png;base64,mock");
+      mockCallOpenRouter.mockResolvedValue({
+        text: "",
+        images: ["https://generated/clip.png"],
+        usage: { promptTokens: 5, completionTokens: 5, costUsd: 0.001 },
+      });
+      mockDbInsert.mockReturnValue({ values: vi.fn().mockResolvedValue(undefined) });
+
+      const result = await generateClipImage({
+        worldId: "w1",
+        storyId: "s1",
+        songId: "song1",
+        clipId: "c1",
+      });
+
+      expect(result).toBe("https://generated/clip.png");
+      expect(mockCallOpenRouter).toHaveBeenCalledOnce();
+      expect(mockDbInsert).toHaveBeenCalledOnce();
+    });
   });
 
   describe("generateAllClipImages", () => {
@@ -436,13 +503,73 @@ describe("Entity Image utilities", () => {
       let callCount = 0;
       mockDbSelect.mockImplementation(() => {
         callCount++;
-        if (callCount === 1) return { from: vi.fn(() => ({ limit: vi.fn().mockResolvedValue([{ openrouterApiKey: "key" }]) })) };
+        if (callCount === 1) return { from: vi.fn(() => ({ limit: vi.fn().mockResolvedValue([{ openrouterApiKey: "sk-test" }]) })) };
         return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([]) })) };
       });
 
       await expect(
         generateClipVideo({ worldId: "w1", storyId: "bad", songId: "song1", clipId: "c1" }),
       ).rejects.toThrow("Story not found");
+    });
+
+    it("successfully generates a video from a clip image and saves it", async () => {
+      const story = { id: "s1", worldId: "w1", name: "Story" };
+      const world = { id: "w1", name: "World" };
+      const songWithSection = {
+        id: "song1",
+        storyId: "s1",
+        archived: false,
+        sections: [{ startSeconds: 0, endSeconds: 10, description: "B", mood: "x", characters: "", scenes: "" }],
+      };
+      const clip = { id: "c1", songId: "song1", sectionIndex: 0 };
+      const clipImage = {
+        id: "img1",
+        ownerKind: "song_clip",
+        ownerId: "c1",
+        s3Key: "clips/c1/latest.png",
+        mimeType: "image/png",
+        sizeBytes: 100,
+      };
+
+      let callCount = 0;
+      mockDbSelect.mockImplementation((args: any) => {
+        // The max-position query used inside saveAiVideo.
+        if (args && typeof args === "object" && "value" in args) {
+          return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([{ value: 2 }]) })) };
+        }
+        callCount++;
+        switch (callCount) {
+          case 1: return { from: vi.fn(() => ({ limit: vi.fn().mockResolvedValue([{ openrouterApiKey: "sk-test", taskModels: {} }]) })) };
+          case 2: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([story]) })) };
+          case 3: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([world]) })) };
+          case 4: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([songWithSection]) })) };
+          case 5: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([clip]) })) };
+          case 6: return { from: vi.fn(() => ({ where: vi.fn(() => ({ orderBy: vi.fn().mockResolvedValue([clipImage]) })) })) };
+          default: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([]) })) };
+        }
+      });
+
+      mockImageToDataUrl.mockResolvedValue("data:image/png;base64,mock");
+      mockCallOpenRouterVideo.mockResolvedValue({
+        video: Buffer.from("video-bytes"),
+        mimeType: "video/mp4",
+        jobId: "job-1",
+        usage: { costUsd: 0.01 },
+      });
+      mockIsOpenRouterImageSafetyError.mockReturnValue(false);
+      // videos insert -> .values().returning() ; aiCalls insert -> .values()
+      mockDbInsert.mockReturnValue({ values: vi.fn(() => ({ returning: vi.fn().mockResolvedValue([{ id: "vid-1" }]) })) });
+
+      const result = await generateClipVideo({
+        worldId: "w1",
+        storyId: "s1",
+        songId: "song1",
+        clipId: "c1",
+      });
+
+      expect(result).toEqual({ id: "vid-1" });
+      expect(mockPutObject).toHaveBeenCalled();
+      expect(mockCallOpenRouterVideo).toHaveBeenCalledOnce();
     });
   });
 });

@@ -283,6 +283,49 @@ export const storyLyricsVersions = pgTable(
   ],
 );
 
+export const backgroundJobStatuses = [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+] as const;
+export type BackgroundJobStatus = (typeof backgroundJobStatuses)[number];
+
+export const backgroundJobs = pgTable(
+  "background_jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    type: text("type").notNull(),
+    status: text("status", { enum: backgroundJobStatuses })
+      .notNull()
+      .default("queued"),
+    worldId: uuid("world_id").references(() => worlds.id, {
+      onDelete: "cascade",
+    }),
+    storyId: uuid("story_id").references(() => stories.id, {
+      onDelete: "cascade",
+    }),
+    payload: jsonb("payload")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default({}),
+    result: jsonb("result").$type<Record<string, unknown> | null>(),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    index("background_jobs_scope_idx").on(t.type, t.storyId, t.worldId),
+    index("background_jobs_status_idx").on(t.status, t.createdAt.desc()),
+  ],
+);
+
 export const storyMessages = pgTable(
   "story_messages",
   {
@@ -299,9 +342,13 @@ export const storyMessages = pgTable(
       .notNull(),
   },
   (t) => [
-        index("story_messages_story_idx").on(t.storyId, t.createdAt.asc()),
-      ],
-    );
+    index("story_messages_story_idx").on(t.storyId, t.createdAt.asc()),
+    // One tool result per (story, tool call) — makes tool execution idempotent.
+    // Postgres treats NULLs as distinct in unique indexes, so non-tool messages
+    // (tool_call_id IS NULL) are unaffected.
+    uniqueIndex("story_messages_story_tool_call_uniq").on(t.storyId, t.toolCallId),
+  ],
+);
 
 
 
@@ -328,3 +375,5 @@ export type StoryLyricsVersion = typeof storyLyricsVersions.$inferSelect;
 export type NewStoryLyricsVersion = typeof storyLyricsVersions.$inferInsert;
 export type StoryMessage = typeof storyMessages.$inferSelect;
 export type NewStoryMessage = typeof storyMessages.$inferInsert;
+export type BackgroundJob = typeof backgroundJobs.$inferSelect;
+export type NewBackgroundJob = typeof backgroundJobs.$inferInsert;

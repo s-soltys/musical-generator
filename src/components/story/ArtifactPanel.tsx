@@ -32,7 +32,7 @@ interface ArtifactPanelProps {
     lyrics?: string;
     selectedSongId?: string;
   }) => void;
-  saveState: "idle" | "saving" | "saved" | "error" | "invalid";
+  saveState: "idle" | "saving" | "saved" | "error" | "invalid" | "conflict";
 }
 
 export function ArtifactPanel({

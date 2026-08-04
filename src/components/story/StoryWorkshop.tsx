@@ -27,7 +27,7 @@ interface StoryWorkshopProps {
   storyId: string;
 }
 
-type SaveState = "idle" | "saving" | "saved" | "error" | "invalid";
+type SaveState = "idle" | "saving" | "saved" | "error" | "invalid" | "conflict";
 
 export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
   const router = useRouter();
@@ -71,7 +71,10 @@ export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
 
   useEffect(() => {
     if (storyQ.data && !localStory) {
+      // Hydrate the locally-editable story the first time server data arrives.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setLocalStory(storyQ.data);
+      lastSavedVersion.current = storyQ.data.updatedAt;
     }
   }, [storyQ.data, localStory]);
 
@@ -82,32 +85,122 @@ export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
   const allMessages = [...(messagesQ.data || []), ...optimisticMessages];
 
   // ── Autosave ─────────────────────────────────────────────────────────────
+  // Edits are merged into a pending map and flushed on a debounce, so rapid
+  // successive edits never clobber each other (the old code only ever saved the
+  // most recent diff). Each flush carries the story `updatedAt` the client last
+  // saw as an optimistic-concurrency token; a 409 means another writer (another
+  // tab, an AI tool) changed the story since, and the UI offers overwrite/reload.
   const [saveState, setSaveState] = useState<SaveState>("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [conflictServerVersion, setConflictServerVersion] = useState<string | null>(null);
   const saveTimer = useRef<number | null>(null);
-  const saveVersion = useRef(0);
+  const pendingUpdates = useRef<Partial<StoryDto>>({});
+  const saveInFlight = useRef(false);
+  const lastSavedVersion = useRef<string | null>(null);
+
+  // The debounced autosave flush reads/writes several refs and can't be
+  // preserved; the manual useCallback is kept for stable identity.
+  // eslint-disable-next-line react-hooks/preserve-manual-memoization
+  const flushSave = useCallback(async () => {
+    if (saveInFlight.current) return;
+    const updates = pendingUpdates.current;
+    if (Object.keys(updates).length === 0) {
+      setSaveState((s) => (s === "saving" ? "idle" : s));
+      return;
+    }
+
+    saveInFlight.current = true;
+    setSaveState("saving");
+    setSaveError(null);
+    try {
+      const res = await api.patch<StoryDto>(
+        `/api/worlds/${worldId}/stories/${storyId}`,
+        { ...updates, expectedVersion: lastSavedVersion.current ?? undefined },
+      );
+      // Clear only what we actually sent; edits made mid-flight stay pending.
+      for (const key of Object.keys(updates) as Array<keyof StoryDto>) delete pendingUpdates.current[key];
+      // Advance the optimistic-concurrency token with the server's updatedAt.
+      // eslint-disable-next-line react-hooks/immutability
+      lastSavedVersion.current = res.updatedAt;
+      setLocalStory((prev) => (prev ? { ...prev, ...res } : prev));
+      qc.setQueryData(queryKeys.story.detail(storyId), res);
+      setSaveState("saved");
+      qc.invalidateQueries({ queryKey: queryKeys.story.lyricsVersions(storyId) });
+      qc.invalidateQueries({ queryKey: queryKeys.world.stories(worldId) });
+    } catch (err) {
+      // Restore the failed payload so Retry / Overwrite can re-flush it.
+      pendingUpdates.current = { ...updates, ...pendingUpdates.current };
+      const e = err as { message?: string; status?: number; details?: { current?: StoryDto } };
+      const message = e?.message || "Could not save changes.";
+      if (e?.status === 409) {
+        setConflictServerVersion(e.details?.current?.updatedAt ?? null);
+        setSaveState("conflict");
+      } else {
+        setSaveState("error");
+      }
+      setSaveError(message);
+    } finally {
+      saveInFlight.current = false;
+      if (Object.keys(pendingUpdates.current).length > 0) {
+        // New edits queued while this save was in flight — flush them next.
+        saveTimer.current = window.setTimeout(() => {
+          void flushSave();
+        }, 300);
+      }
+    }
+  }, [worldId, storyId, qc]);
 
   const scheduleSave = useCallback(
     (updates: Partial<StoryDto>) => {
+      pendingUpdates.current = { ...pendingUpdates.current, ...updates };
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
-      const version = ++saveVersion.current;
       setSaveState("saving");
-
-      saveTimer.current = window.setTimeout(async () => {
-        try {
-          await api.patch(`/api/worlds/${worldId}/stories/${storyId}`, updates);
-          if (saveVersion.current !== version) return;
-          setSaveState("saved");
-          qc.invalidateQueries({ queryKey: queryKeys.story.detail(storyId) });
-          qc.invalidateQueries({ queryKey: queryKeys.story.lyricsVersions(storyId) });
-          qc.invalidateQueries({ queryKey: queryKeys.world.stories(worldId) });
-        } catch {
-          if (saveVersion.current !== version) return;
-          setSaveState("error");
-        }
+      setSaveError(null);
+      saveTimer.current = window.setTimeout(() => {
+        void flushSave();
       }, 650);
     },
-    [worldId, storyId, qc],
+    [flushSave],
   );
+
+  const retrySave = useCallback(() => {
+    if (Object.keys(pendingUpdates.current).length === 0) {
+      setSaveState("idle");
+      return;
+    }
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    setSaveState("saving");
+    setSaveError(null);
+    saveTimer.current = window.setTimeout(() => {
+      void flushSave();
+    }, 0);
+  }, [flushSave]);
+
+  /** Keep local edits but save on top of the server's current version. */
+  const overwriteRemote = useCallback(() => {
+    // Adopt the server's version so the next flush overwrites rather than
+    // conflicts.
+    // eslint-disable-next-line react-hooks/immutability
+    if (conflictServerVersion) lastSavedVersion.current = conflictServerVersion;
+    retrySave();
+  }, [conflictServerVersion, retrySave]);
+
+  /** Drop local pending edits and sync the workshop with the server state. */
+  const reloadFromServer = useCallback(() => {
+    pendingUpdates.current = {};
+    setSaveError(null);
+    setConflictServerVersion(null);
+    setSaveState("idle");
+    void qc
+      .refetchQueries({ queryKey: queryKeys.story.detail(storyId) })
+      .then(() => {
+        const fresh = qc.getQueryData<StoryDto>(queryKeys.story.detail(storyId));
+        if (fresh) {
+          setLocalStory(fresh);
+          lastSavedVersion.current = fresh.updatedAt;
+        }
+      });
+  }, [qc, storyId]);
 
   function updateLocalStory(updates: Partial<StoryDto>) {
     setLocalStory((prev) => (prev ? { ...prev, ...updates } : prev));
@@ -296,6 +389,40 @@ export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
           </Button>
         </div>
       </div>
+
+      {/* Autosave error / conflict banner */}
+      {(saveState === "error" || saveState === "conflict") && saveError && (
+        <div
+          role="alert"
+          className="p-3 rounded-[var(--radius-control)] border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
+        >
+          <p className="font-mono text-[10px] uppercase tracking-widest font-semibold">
+            {saveState === "conflict" ? "Save conflict" : "Autosave failed"}
+          </p>
+          <p className="mt-1 text-[11px] leading-relaxed">{saveError}</p>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            {saveState === "error" ? (
+              <Button size="sm" onClick={retrySave} className="cursor-pointer">
+                Retry
+              </Button>
+            ) : (
+              <>
+                <Button size="sm" onClick={overwriteRemote} className="cursor-pointer">
+                  Overwrite with my changes
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={reloadFromServer}
+                  className="cursor-pointer"
+                >
+                  Discard my changes
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Split pane */}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">

@@ -5,7 +5,6 @@ import { images, type ImageOwnerKind } from "@/db/schema";
 import { jsonError } from "@/lib/server";
 import { putObject, presignedGetUrl } from "@/lib/storage";
 import { generateEntityImage } from "@/lib/ai/entityImage";
-import { imageOwnerKindSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60; // Allow more time for image generation

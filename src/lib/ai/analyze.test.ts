@@ -11,13 +11,21 @@ vi.mock("@/db/client", () => ({
     insert: mockDbInsert,
     update: mockDbUpdate,
     delete: mockDbDelete,
+    transaction: vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({
+      update: mockDbUpdate,
+      delete: mockDbDelete,
+      insert: mockDbInsert,
+      select: mockDbSelect,
+    })),
   },
 }));
 
 const mockGetObjectBuffer = vi.hoisted(() => vi.fn());
+const mockDeleteObject = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock("@/lib/storage", () => ({
   putObject: vi.fn(),
   getObjectBuffer: mockGetObjectBuffer,
+  deleteObject: mockDeleteObject,
 }));
 
 vi.mock("@/lib/ai/images", () => ({
@@ -164,7 +172,7 @@ describe("AI Audio and Thematic Analysis utilities", () => {
     ];
 
     it("should build prompt messages referencing the original sections", () => {
-      const messages = buildClipIdeasMessages(mockCtx, sections, 10);
+      const messages = buildClipIdeasMessages(mockCtx, sections);
       expect(messages).toHaveLength(2);
       expect(messages[0].content).toContain("For each section provided, generate a list of clip ideas");
 
@@ -293,6 +301,7 @@ describe("AI Audio and Thematic Analysis utilities", () => {
         switch (selectCallCount) {
           case 1: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([{ id: "song1", s3Key: "audio.mp3", lengthSeconds: 30, lyrics: "lyrics", sections: null }]) })) };
           case 2: return { from: vi.fn(() => ({ limit: vi.fn().mockResolvedValue([{ openrouterApiKey: "test-key" }]) })) };
+          case 3: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([{ id: "old_clip_1" }]), orderBy: vi.fn().mockResolvedValue([]) })) };
           default: return { from: vi.fn(() => ({ where: vi.fn().mockResolvedValue([]), orderBy: vi.fn().mockResolvedValue([]) })) };
         }
       });
@@ -301,7 +310,6 @@ describe("AI Audio and Thematic Analysis utilities", () => {
 
       // First AI call returns storyboard
       mockCallOpenRouter.mockImplementation(async (args: any) => {
-        const body = JSON.parse(args.body || "{}");
         // Determine which call based on the messages
         if (JSON.stringify(args.messages || []).includes("clip ideas")) {
           return {
@@ -336,7 +344,9 @@ describe("AI Audio and Thematic Analysis utilities", () => {
 
       expect(mockCallOpenRouter).toHaveBeenCalledTimes(2);
       expect(mockDbUpdate).toHaveBeenCalledOnce();
-      expect(mockDbDelete).toHaveBeenCalledOnce();
+      // replaceStoryboard deletes the replaced clips and orphaned image rows in
+      // one transaction, then best-effort cleans up old media objects.
+      expect(mockDbDelete).toHaveBeenCalledTimes(2);
       expect(valuesMock).toHaveBeenCalledTimes(3); // 2 AI logs + 1 clip insert
     });
   });

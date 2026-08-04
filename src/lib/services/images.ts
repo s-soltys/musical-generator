@@ -29,3 +29,11 @@ export async function deleteImage(imageId: string) {
     .returning({ s3Key: imagesTable.s3Key });
   return row ?? null;
 }
+
+export async function getImageById(imageId: string) {
+  const [row] = await db
+    .select()
+    .from(imagesTable)
+    .where(eq(imagesTable.id, imageId));
+  return row ?? null;
+}

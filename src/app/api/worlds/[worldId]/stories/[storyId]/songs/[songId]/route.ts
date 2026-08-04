@@ -1,6 +1,5 @@
-import { z } from "zod";
-import { deleteObject } from "@/lib/storage";
 import { jsonError } from "@/lib/server";
+import { songUpdateSchema } from "@/lib/validation";
 import { getSongById, updateSong, deleteSong } from "@/lib/services/songs";
 
 export const dynamic = "force-dynamic";
@@ -9,11 +8,6 @@ export const runtime = "nodejs";
 type Ctx = {
   params: Promise<{ worldId: string; storyId: string; songId: string }>;
 };
-
-const songUpdateSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  archived: z.boolean().optional(),
-});
 
 export async function GET(_req: Request, { params }: Ctx) {
   const { worldId, storyId, songId } = await params;

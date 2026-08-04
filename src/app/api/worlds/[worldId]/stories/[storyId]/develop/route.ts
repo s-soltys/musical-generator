@@ -1,14 +1,16 @@
-import { eq, and } from "drizzle-orm";
 import { z } from "zod";
-import { db } from "@/db/client";
-import { stories, worlds, settings as settingsTable, characters, locations } from "@/db/schema";
 import { getMessages, createMessage } from "@/lib/services/messages";
-import { generateLyrics } from "@/lib/ai/songScript";
-import { generateStorySong } from "@/lib/ai/song";
 import { callOpenRouter, OpenRouterError, type ChatMessage, type Tool } from "@/lib/ai/openrouter";
 import { getModelForTask } from "@/lib/ai/tasks";
-import { jsonError } from "@/lib/server";
+import { getSettings } from "@/lib/ai/config";
 import { createAiCall } from "@/lib/services/aiLogs";
+import { parseBody, jsonError } from "@/lib/server";
+import {
+  loadDevelopContext,
+  buildDevelopSystemPrompt,
+  historyToChatMessages,
+  DEVELOP_WINDOW_SIZE,
+} from "@/lib/develop";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 120;
@@ -20,7 +22,6 @@ const developSchema = z.object({
 });
 
 const TOOLS: Tool[] = [
-
   {
     type: "function",
     function: {
@@ -50,25 +51,16 @@ const TOOLS: Tool[] = [
 
 export async function POST(req: Request, { params }: Ctx) {
   const { worldId, storyId } = await params;
-  const body = await req.json().catch(() => null);
-  const parsed = developSchema.safeParse(body);
-  if (!parsed.success) {
-    return jsonError(400, "Invalid input", parsed.error.flatten());
-  }
+  const parsed = parseBody(developSchema, await req.json().catch(() => null));
+  if (!parsed.success) return parsed.response;
 
   const { message } = parsed.data;
 
-  // Context loading
-  const [story] = await db
-    .select()
-    .from(stories)
-    .where(and(eq(stories.id, storyId), eq(stories.worldId, worldId)));
-  if (!story) return jsonError(404, "Story not found");
+  // Context loading (story scoped to its world + world ownership)
+  const ctx = await loadDevelopContext(worldId, storyId);
+  if (ctx instanceof Response) return ctx;
 
-  const [world] = await db.select().from(worlds).where(eq(worlds.id, worldId));
-  if (!world) return jsonError(404, "World not found");
-
-  const [config] = await db.select().from(settingsTable).limit(1);
+  const config = await getSettings();
   const apiKey = config?.openrouterApiKey?.trim();
   if (!apiKey) {
     return jsonError(400, "OpenRouter API key is not configured. Add one in settings.");
@@ -81,60 +73,18 @@ export async function POST(req: Request, { params }: Ctx) {
     content: message,
   });
 
-  // Fetch History
+  // Fetch History and window it to control context size
   const history = await getMessages(storyId);
-
-  // Window history to last N messages to control context size
-  const WINDOW_SIZE = 30;
-  const windowed = history.length > WINDOW_SIZE 
-    ? history.slice(-WINDOW_SIZE)
-    : history;
-
-  let systemPrompt = [
-    `You are an expert songwriter and creative partner. You are helping the user write a song in the world of "${world.name}".`,
-    `World style: ${world.artStyle}`,
-    `Story name: ${story.name}`,
-    `Story description (DO NOT change this, just use it for inspiration): ${story.description}`,
-    `Target length: ${story.lengthSeconds}s`,
-    `Current lyrics length: ${story.lyrics?.length || 0} chars.`,
-    `Your job is to have a conversation with the user to brainstorm ideas, write and revise lyrics, and eventually generate an MP3.`,
-    `If the user asks to generate or revise lyrics, call 'generate_lyrics'.`,
-    `If the user says the lyrics are good and wants to hear the song, call 'generate_mp3'.`,
-    `Be conversational, creative, and lean into your expertise as a professional songwriter.`
-  ].join("\n");
-
-  if (history.length > WINDOW_SIZE) {
-    systemPrompt += `\n\nThe conversation history has been trimmed to the last ${WINDOW_SIZE} messages for context management.`;
-  }
-
-  const chatMessages: ChatMessage[] = [
-    { role: "system", content: systemPrompt },
-  ];
-
-  for (const msg of windowed) {
-    if (msg.role === "user" || msg.role === "system") {
-      chatMessages.push({ role: msg.role, content: msg.content || "" });
-    } else if (msg.role === "assistant") {
-      chatMessages.push({
-        role: "assistant",
-        content: msg.content || null,
-        tool_calls: (msg.toolCalls as any) || undefined,
-      });
-    } else if (msg.role === "tool") {
-      chatMessages.push({
-        role: "tool",
-        content: msg.content || "",
-        tool_call_id: msg.toolCallId || "",
-      });
-    }
-  }
+  const { chatMessages, trimmed } = historyToChatMessages(history, DEVELOP_WINDOW_SIZE);
+  const systemPrompt = buildDevelopSystemPrompt(ctx.world, ctx.story, trimmed);
+  const messages: ChatMessage[] = [{ role: "system", content: systemPrompt }, ...chatMessages];
 
   try {
     const callStart = Date.now();
-    let result = await callOpenRouter({
+    const result = await callOpenRouter({
       apiKey,
       model: getModelForTask("chat", config?.taskModels ?? {}),
-      messages: chatMessages,
+      messages,
       tools: TOOLS,
       toolChoice: "auto",
     });
@@ -160,21 +110,11 @@ export async function POST(req: Request, { params }: Ctx) {
       toolCalls: result.tool_calls || null,
     });
 
-    let finalReply = result.text;
-    let anyToolCalled = false;
-    let newLyrics: string | undefined;
-
-    // If tools are called, we STOP here and return them to the client
-    // so the client can present the Approve/Reject UI.
-    if (result.tool_calls && result.tool_calls.length > 0) {
-      anyToolCalled = true;
-      // We already saved the assistant message with toolCalls above (lines 134-139).
-      // We don't execute them now.
-    }
-
+    // If tools were called we STOP here and return them to the client so it
+    // can present the Approve/Reject UI — nothing is executed in this step.
     return Response.json(
-      { reply: finalReply || "Done.", toolsExecuted: false, lyrics: newLyrics },
-      { status: 200 }
+      { reply: result.text || "Done.", toolsExecuted: false },
+      { status: 200 },
     );
   } catch (err) {
     if (err instanceof OpenRouterError) {

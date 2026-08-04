@@ -1,31 +1,38 @@
 "use client";
 
-import { useParams, useRouter } from "next/navigation";
-import { useQuery } from "@tanstack/react-query";
+import { useParams } from "next/navigation";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { api, type AiCallDto, type StoryDto } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Clock, Code, MessageSquare, Terminal } from "lucide-react";
+import { ArrowLeft, Clock, Code, Loader2, MessageSquare, Terminal } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
+const PAGE_SIZE = 50;
+
 export default function AiLogsPage() {
   const { worldId, storyId } = useParams<{ worldId: string; storyId: string }>();
-  const router = useRouter();
 
   const story = useQuery({
     queryKey: queryKeys.story.detail(storyId),
     queryFn: () => api.get<StoryDto>(`/api/worlds/${worldId}/stories/${storyId}`),
   });
 
-  const logs = useQuery({
+  const logs = useInfiniteQuery({
     queryKey: queryKeys.story.logs(storyId),
-    queryFn: () => api.get<AiCallDto[]>(`/api/worlds/${worldId}/stories/${storyId}/logs`),
+    queryFn: ({ pageParam }) =>
+      api.get<{ items: AiCallDto[]; total: number; limit: number; offset: number; hasMore: boolean }>(
+        `/api/worlds/${worldId}/stories/${storyId}/logs?limit=${PAGE_SIZE}&offset=${pageParam}`,
+      ),
+    initialPageParam: 0,
+    getNextPageParam: (last) => (last.hasMore ? last.offset + last.limit : undefined),
   });
 
+  const allLogs = logs.data?.pages.flatMap((page) => page.items) ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = logs.data?.find((l) => l.id === selectedId);
+  const selected = allLogs.find((l) => l.id === selectedId);
 
   return (
     <div className="space-y-5">
@@ -43,6 +50,11 @@ export default function AiLogsPage() {
         </div>
         <p className="text-xs text-[var(--color-muted)] mt-1">
           {story.data?.name}
+          {logs.data?.pages[0] != null && (
+            <span className="ml-2 text-[var(--color-muted)]/70">
+              {logs.data.pages[0].total} total
+            </span>
+          )}
         </p>
       </div>
 
@@ -50,8 +62,10 @@ export default function AiLogsPage() {
         {/* List */}
         <div className="space-y-2 max-h-[calc(100vh-200px)] overflow-y-auto pr-2 custom-scrollbar">
           {logs.isLoading && <p className="text-xs text-[var(--color-muted)]">Loading logs...</p>}
-          {logs.data?.length === 0 && <p className="text-xs text-[var(--color-muted)]">No logs yet.</p>}
-          {logs.data?.map((log) => (
+          {!logs.isLoading && allLogs.length === 0 && (
+            <p className="text-xs text-[var(--color-muted)]">No logs yet.</p>
+          )}
+          {allLogs.map((log) => (
             <button
               key={log.id}
               onClick={() => setSelectedId(log.id)}
@@ -83,6 +97,21 @@ export default function AiLogsPage() {
               </div>
             </button>
           ))}
+          {logs.hasNextPage && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={logs.isFetchingNextPage}
+              onClick={() => logs.fetchNextPage()}
+              className="w-full text-[10px] font-mono uppercase tracking-wider cursor-pointer"
+            >
+              {logs.isFetchingNextPage ? (
+                <Loader2 className="h-3 w-3 animate-spin mr-1" />
+              ) : null}
+              Load more
+            </Button>
+          )}
         </div>
 
         {/* Detail */}
@@ -99,7 +128,7 @@ export default function AiLogsPage() {
                   </p>
                 </div>
               </div>
-              
+
               <div className="flex-1 overflow-y-auto p-4 space-y-6 custom-scrollbar">
                 <section className="space-y-2">
                   <h4 className="font-mono text-[10px] uppercase tracking-widest text-[var(--color-muted)] flex items-center gap-2">

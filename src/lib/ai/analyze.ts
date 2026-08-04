@@ -1,17 +1,30 @@
 import { db } from "@/db/client";
-import { settings as settingsTable, storySongs, aiCalls, songClips, type SongSection } from "@/db/schema";
+import { settings as settingsTable, storySongs, aiCalls, type SongSection } from "@/db/schema";
 import { getObjectBuffer } from "@/lib/storage";
 import { eq } from "drizzle-orm";
-import { imageToDataUrl } from "./images";
-import { callOpenRouter, transcribeAudio, type ChatMessage, type ChatPart } from "./openrouter";
+import { callOpenRouter, transcribeAudio, type ChatMessage } from "./openrouter";
 import { loadSongContext, serializePromptForStorage } from "./song";
 import { getModelForTask } from "./tasks";
 import { GenerationError } from "./songScript";
+import { replaceStoryboard } from "@/lib/services/storyboard";
+
+// Minimal structural shape of the loadSongContext() result that the prompt
+// builders rely on. Keeps them decoupled from the full SongContext type while
+// staying fully typed (no `any`).
+type SongContextShape = {
+  story: { name: string; description: string; lyrics?: string | null };
+  world: { name: string; artStyle: string };
+  characters: Array<{ name: string; description: string }>;
+  locations: Array<{ name: string; description: string }>;
+};
+
+export type SongSectionWithClipIdeas = SongSection & { clipIdeas: string[] };
 
 export async function transcribeSong(args: {
   worldId: string;
   storyId: string;
   songId: string;
+  language?: string;
 }): Promise<void> {
   const [song] = await db
     .select()
@@ -35,31 +48,9 @@ export async function transcribeSong(args: {
   const model = getModelForTask("transcription", config?.taskModels ?? {});
 
   const officialDuration = song.lengthSeconds || 0;
+  const language = args.language?.trim() || undefined;
 
-  const messages: ChatMessage[] = [
-    {
-      role: "system",
-      content: [
-        "You are a professional audio transcriber.",
-        "Your task is to generate a perfect verbatim SRT subtitle file for the provided audio.",
-        "",
-        "CRITICAL RULES:",
-        "1. FORMAT: Output raw SRT text ONLY. No markdown, no commentary, no JSON.",
-        "2. TIMING: Use standard SRT timestamps (00:00:00,000 --> 00:00:00,000).",
-        "3. PRECISION: Anchor timestamps to the audio. Identify the exact second vocals start.",
-        `4. DURATION: The song is EXACTLY ${officialDuration} seconds long. Do not exceed this.`,
-        "5. INTRO: Do NOT start subtitles at 00:00:00,000 unless singing starts immediately.",
-        "6. VERBATIM: Transcribe every word exactly as sung.",
-      ].join("\n"),
-    },
-    {
-      role: "user",
-      content: [
-        { type: "input_audio", input_audio: { data: audioBase64, format: "mp3" } },
-        { type: "text", text: `Transcribe the song "${ctx.story.name}" verbatim with accurate SRT timestamps. Full length: ${officialDuration}s. Reference lyrics: ${ctx.story.lyrics || "None"}` }
-      ],
-    }
-  ];
+  const messages = buildTranscriptionMessages(ctx, audioBase64, officialDuration, language);
 
   const start = Date.now();
   const result = await transcribeAudio({
@@ -67,6 +58,7 @@ export async function transcribeSong(args: {
     model,
     audioBase64,
     format: "mp3",
+    language,
     signal: AbortSignal.timeout(120000),
   });
 
@@ -88,6 +80,53 @@ export async function transcribeSong(args: {
     .update(storySongs)
     .set({ subtitles })
     .where(eq(storySongs.id, song.id));
+}
+
+export function buildTranscriptionMessages(
+  ctx: SongContextShape,
+  audioBase64: string,
+  officialDuration: number,
+  language?: string,
+): ChatMessage[] {
+  const languageRule = language
+    ? `The audio is in ${language}. Transcribe it verbatim in ${language}.`
+    : "Detect the language from the audio and transcribe verbatim in that language.";
+
+  const system = [
+    "You are a professional audio transcriber.",
+    "Your task is to generate a perfect verbatim SRT subtitle file for the provided audio.",
+    "",
+    "CRITICAL RULES:",
+    "1. FORMAT: Output raw SRT text ONLY. No markdown, no commentary, no JSON, no code fences.",
+    "2. TIMING: Use standard SRT timestamps (00:00:00,000 --> 00:00:00,000).",
+    "3. PRECISION: Anchor timestamps to the audio. Identify the exact second vocals start.",
+    `4. DURATION: The song is EXACTLY ${officialDuration} seconds long. Do not exceed this.`,
+    "5. INTRO: Do NOT start subtitles at 00:00:00,000 unless singing starts immediately.",
+    "6. VERBATIM: Transcribe every word exactly as sung.",
+    "7. CUES: Number cues sequentially starting at 1. Keep each cue short (one or two lines, max ~42 characters per line).",
+    `8. LANGUAGE: ${languageRule}`,
+    "9. OVERLAP: Never overlap cues; each cue must start at or after the previous cue's end.",
+  ].join("\n");
+
+  const user = [
+    `Transcribe the song "${ctx.story.name}" verbatim with accurate SRT timestamps.`,
+    `Full length: ${officialDuration}s.`,
+    `Reference lyrics: ${ctx.story.lyrics || "None"}`,
+    language ? `Language: ${language}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return [
+    { role: "system", content: system },
+    {
+      role: "user",
+      content: [
+        { type: "input_audio", input_audio: { data: audioBase64, format: "mp3" } },
+        { type: "text", text: user },
+      ],
+    },
+  ];
 }
 
 export async function analyzeSongStructure(args: {
@@ -145,7 +184,7 @@ export async function analyzeSongStructure(args: {
 
   // Pass 2: Generate clip ideas proportionally using a text model
   const textModel = getModelForTask("lyrics", config?.taskModels ?? {});
-  const pass2Messages = buildClipIdeasMessages(ctx, initialSections, officialDuration);
+  const pass2Messages = buildClipIdeasMessages(ctx, initialSections);
   const pass2Start = Date.now();
   const pass2Result = await callOpenRouter({
     apiKey,
@@ -156,7 +195,10 @@ export async function analyzeSongStructure(args: {
     signal: AbortSignal.timeout(60000),
   });
 
-  const finalSections = parseClipIdeasResponse(pass2Result.text, initialSections);
+  const finalSections: SongSectionWithClipIdeas[] = parseClipIdeasResponse(
+    pass2Result.text,
+    initialSections,
+  );
 
   // Log Pass 2
   await db.insert(aiCalls).values({
@@ -171,24 +213,16 @@ export async function analyzeSongStructure(args: {
   });
 
   // Save the sections WITHOUT clipIdeas
-  await db
-    .update(storySongs)
-    .set({
-      sections: initialSections,
-      prompt: serializePromptForStorage(messages) + "\n\n---\n\n" + serializePromptForStorage(pass2Messages),
-    })
-    .where(eq(storySongs.id, song.id));
+  const prompt =
+    serializePromptForStorage(messages) + "\n\n---\n\n" + serializePromptForStorage(pass2Messages);
 
-  // Clear existing clips and insert new ones
-  await db.delete(songClips).where(eq(songClips.songId, song.id));
-  
+  // Build the new clip set
   const allClipsToInsert = [];
   for (let i = 0; i < finalSections.length; i++) {
     const section = finalSections[i];
-    const clipIdeas: string[] = (section as any).clipIdeas || [];
+    const clipIdeas: string[] = section.clipIdeas || [];
     for (let j = 0; j < clipIdeas.length; j++) {
       allClipsToInsert.push({
-        songId: song.id,
         sectionIndex: i,
         description: clipIdeas[j],
         position: j,
@@ -196,12 +230,17 @@ export async function analyzeSongStructure(args: {
     }
   }
 
-  if (allClipsToInsert.length > 0) {
-    await db.insert(songClips).values(allClipsToInsert);
-  }
+  // Swap sections + clips in one transaction, then clean up old media objects
+  // (images + videos) only after the transaction commits — never before.
+  await replaceStoryboard({
+    songId: song.id,
+    sections: initialSections,
+    prompt,
+    clips: allClipsToInsert,
+  });
 }
 
-export function buildThematicAnalysisMessages(ctx: any, audioBase64: string, totalLength: number): ChatMessage[] {
+export function buildThematicAnalysisMessages(ctx: SongContextShape, audioBase64: string, totalLength: number): ChatMessage[] {
   const system = [
     "You are a professional music video director.",
     "Your task is to analyze the audio's musical and thematic structure to generate a structural storyboard.",
@@ -236,10 +275,10 @@ export function buildThematicAnalysisMessages(ctx: any, audioBase64: string, tot
     ctx.story.description,
     "",
     "# AVAILABLE CHARACTERS",
-    ...ctx.characters.map((c: any) => `- ${c.name}: ${c.description}`),
+    ...ctx.characters.map((c) => `- ${c.name}: ${c.description}`),
     "",
     "# AVAILABLE LOCATIONS",
-    ...ctx.locations.map((l: any) => `- ${l.name}: ${l.description}`),
+    ...ctx.locations.map((l) => `- ${l.name}: ${l.description}`),
     "",
     "# REFERENCE LYRICS",
     ctx.story.lyrics || "No fixed lyrics provided.",
@@ -267,14 +306,19 @@ export function parseStoryboardResponse(text: string): { sections: SongSection[]
 }
 
 export function extractSrt(text: string): string {
-  const match = text.match(/\d+\s+\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/);
+  const cleaned = text
+    .replace(/^```srt\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```\s*$/, "")
+    .trim();
+  const match = cleaned.match(/\d+\s+\d{2}:\d{2}:\d{2},\d{3} --> \d{2}:\d{2}:\d{2},\d{3}/);
   if (match) {
-    return text.slice(text.indexOf(match[0])).trim();
+    return cleaned.slice(cleaned.indexOf(match[0])).trim();
   }
-  return text.trim();
+  return cleaned;
 }
 
-export function buildClipIdeasMessages(ctx: any, sections: SongSection[], totalLength: number): ChatMessage[] {
+export function buildClipIdeasMessages(ctx: SongContextShape, sections: SongSection[]): ChatMessage[] {
   const system = [
     "You are an expert cinematographer and storyboard artist.",
     "Your task is to break down a sequence of timeline sections into specific, cinematic visual clip ideas.",
@@ -316,10 +360,10 @@ export function buildClipIdeasMessages(ctx: any, sections: SongSection[], totalL
     ctx.story.description,
     "",
     "# AVAILABLE CHARACTERS",
-    ...ctx.characters.map((c: any) => `- ${c.name}: ${c.description}`),
+    ...ctx.characters.map((c) => `- ${c.name}: ${c.description}`),
     "",
     "# AVAILABLE LOCATIONS",
-    ...ctx.locations.map((l: any) => `- ${l.name}: ${l.description}`),
+    ...ctx.locations.map((l) => `- ${l.name}: ${l.description}`),
     "",
     "# SECTIONS TO BREAK DOWN",
     sectionsContext,
@@ -333,17 +377,24 @@ export function buildClipIdeasMessages(ctx: any, sections: SongSection[], totalL
   ];
 }
 
-export function parseClipIdeasResponse(text: string, originalSections: SongSection[]): SongSection[] {
+export function parseClipIdeasResponse(
+  text: string,
+  originalSections: SongSection[],
+): SongSectionWithClipIdeas[] {
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
   if (start === -1 || end === -1) throw new Error("AI failed to return a JSON object for clips.");
 
   const jsonText = text.slice(start, end + 1);
   const data = JSON.parse(jsonText);
-  const newSections = data.sections || [];
+  const newSections: Array<{
+    startSeconds: number;
+    endSeconds: number;
+    clipIdeas?: string[];
+  }> = data.sections || [];
 
   return originalSections.map(orig => {
-    const match = newSections.find((s: any) => s.startSeconds === orig.startSeconds && s.endSeconds === orig.endSeconds);
+    const match = newSections.find((s) => s.startSeconds === orig.startSeconds && s.endSeconds === orig.endSeconds);
     return {
       ...orig,
       clipIdeas: match?.clipIdeas || [],

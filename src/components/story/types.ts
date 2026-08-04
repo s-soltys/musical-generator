@@ -1,8 +1,12 @@
 // Shared types for the conversational story workshop.
+// API contract types (DevelopRequest/DevelopResponse/ExecuteToolRequest) live
+// in lib/api so the lib layer never depends on the UI layer.
 
 export type MessageRole = "system" | "user" | "assistant" | "tool";
 
-import type { ToolCall } from "@/lib/ai/openrouter";
+import type { ToolCall } from "@/db/schema";
+
+export type { DevelopRequest, DevelopResponse, ExecuteToolRequest } from "@/lib/api";
 
 export type ConversationMessage = {
   id: string;
@@ -16,22 +20,4 @@ export type ConversationMessage = {
   multiSelect?: boolean;
   /** Whether this message is a loading/thinking placeholder */
   loading?: boolean;
-};
-
-export type DevelopRequest = {
-  message: string;
-};
-
-export type ExecuteToolRequest = {
-  toolCallId: string;
-  approved: boolean;
-};
-
-export type DevelopResponse = {
-  /** The AI's conversational reply */
-  reply: string;
-  /** True if the AI executed any tools (so the client can refresh data) */
-  toolsExecuted?: boolean;
-  /** Newly generated lyrics, if any */
-  lyrics?: string;
 };

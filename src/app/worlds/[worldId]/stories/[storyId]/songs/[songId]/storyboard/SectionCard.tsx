@@ -181,7 +181,7 @@ export const SectionCard = React.memo(function SectionCard({
             ))
           ) : (
             <p className="col-span-full text-[10px] text-[var(--color-muted)]/60 italic py-2 px-1 text-center bg-[var(--color-surface-2)]/10 rounded border border-[var(--color-border)]/10 border-dashed">
-              No clips for this section. Click "Add Clip" to add one.
+              No clips for this section. Click &quot;Add Clip&quot; to add one.
             </p>
           )}
         </div>

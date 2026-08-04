@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { vi, describe, it, expect } from "vitest";
 
 const mockDbSelect = vi.hoisted(() => vi.fn());
@@ -173,50 +174,6 @@ describe("AI Song utilities", () => {
       const imageRows = [
         { s3Key: "chars/c1/img.png", mimeType: "image/png", ownerId: "c1", ownerKind: "character", position: 0, createdAt: new Date() },
       ];
-
-      // Build the Drizzle chain
-      const orderByMock = vi.fn().mockResolvedValue(imageRows);
-      const whereImagesMock = vi.fn().mockReturnValue({ orderBy: orderByMock });
-      const fromImagesMock = vi.fn().mockReturnValue({ where: whereImagesMock });
-
-      const whereLocsMock = vi.fn().mockResolvedValue(locRows);
-      const fromLocsMock = vi.fn().mockReturnValue({ where: whereLocsMock });
-
-      const whereCharsMock = vi.fn().mockResolvedValue(charRows);
-      const fromCharsMock = vi.fn().mockReturnValue({ where: whereCharsMock });
-
-      const fromLocLinksMock = vi.fn().mockReturnThis();
-      const whereLocLinksMock = vi.fn().mockResolvedValue(locLinks);
-
-      const fromCharLinksMock = vi.fn().mockReturnThis();
-      const whereCharLinksMock = vi.fn().mockResolvedValue(charLinks);
-
-      const whereWorldMock = vi.fn().mockResolvedValue([worldRow]);
-      const fromWorldMock = vi.fn().mockReturnValue({ where: whereWorldMock });
-
-      const whereStoryMock = vi.fn().mockResolvedValue([storyRow]);
-      const fromStoryMock = vi.fn().mockReturnValue({ where: whereStoryMock });
-
-      mockDbSelect.mockImplementation((selectArg?: any) => {
-        // { characterId: storyCharacters.characterId } style select
-        if (selectArg && typeof selectArg === "object" && "characterId" in selectArg) {
-          return { from: fromCharLinksMock };
-        }
-        if (selectArg && typeof selectArg === "object" && "locationId" in selectArg) {
-          return { from: fromLocLinksMock };
-        }
-        // Regular select
-        return {
-          from: fromStoryMock,
-        };
-      });
-
-      // Chain from story -> world (different tables)
-      // We need fromStoryMock to trigger world, then charLinks, then locLinks, then chars/locs, then images
-      // This is tricky with the mock. Let me use a different approach.
-
-      // Actually, the issue is that Drizzle chains sequentially. Each call to .from() returns
-      // a different chain. Let me use a counter-based approach instead.
 
       // Reset and use sequential approach
       vi.clearAllMocks();
