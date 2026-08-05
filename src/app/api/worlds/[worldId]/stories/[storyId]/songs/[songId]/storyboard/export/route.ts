@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "@/db/client";
-import { images, songClips, stories, storySongs, videos } from "@/db/schema";
+import { images, songClips, stories, storySongs, videos, worlds } from "@/db/schema";
 import type { SongSection } from "@/db/schema";
 import { jsonError } from "@/lib/server";
 import { getObjectStream, headObject } from "@/lib/storage";
@@ -30,6 +30,7 @@ type ExportClip = {
   kind: "video" | "image";
   zipPath: string;
   resourceId: string;
+  transition: string | null;
 };
 
 export async function GET(_req: Request, { params }: Ctx) {
@@ -40,6 +41,11 @@ export async function GET(_req: Request, { params }: Ctx) {
     .from(stories)
     .where(and(eq(stories.id, storyId), eq(stories.worldId, worldId)));
   if (!story) return jsonError(404, "Story not found");
+
+  const [world] = await db
+    .select()
+    .from(worlds)
+    .where(eq(worlds.id, story.worldId));
 
   const [song] = await db
     .select()
@@ -124,10 +130,13 @@ export async function GET(_req: Request, { params }: Ctx) {
     }
 
     const { media, kind } = selection;
-    const blockStart = section.startSeconds;
+    // Explicit per-clip timing wins; otherwise fall back to the song-analysis
+    // block (section start, even share bounded by the block duration).
+    const blockStart = clip.startSeconds ?? section.startSeconds;
     const blockDuration = Math.max(1, section.endSeconds - section.startSeconds);
     const mediaDuration =
-      kind === "video" ? media.durationSeconds || Math.min(blockDuration, 8) : blockDuration;
+      clip.durationSeconds ??
+      (kind === "video" ? media.durationSeconds || Math.min(blockDuration, 8) : blockDuration);
     const lane = (lanesByStart.get(blockStart) ?? 0) + 1;
     lanesByStart.set(blockStart, lane);
 
@@ -154,10 +163,15 @@ export async function GET(_req: Request, { params }: Ctx) {
       kind,
       zipPath,
       resourceId: `r${exportClips.length + 3}`,
+      transition: clip.transition,
     });
   }
 
+  const hasSubtitles = Boolean(song.subtitles?.trim());
+
   const manifest = {
+    version: 1,
+    exportedAt: new Date().toISOString(),
     story: { id: story.id, name: story.name },
     song: {
       id: song.id,
@@ -174,9 +188,11 @@ export async function GET(_req: Request, { params }: Ctx) {
       durationSeconds: clip.durationSeconds,
       lane: clip.lane,
       kind: clip.kind,
+      transition: clip.transition,
       path: clip.zipPath,
     })),
     missingClips,
+    subtitles: hasSubtitles ? "subtitles.srt" : null,
   };
 
   zipEntries.push({
@@ -190,6 +206,43 @@ export async function GET(_req: Request, { params }: Ctx) {
     }),
   });
   zipEntries.push({ path: "timeline.json", data: JSON.stringify(manifest, null, 2) });
+
+  if (hasSubtitles) {
+    zipEntries.push({ path: "subtitles.srt", data: song.subtitles! });
+  }
+
+  zipEntries.push({
+    path: "metadata.json",
+    data: JSON.stringify(
+      {
+        version: 1,
+        exportedAt: manifest.exportedAt,
+        world: world ? { id: world.id, name: world.name } : { id: story.worldId },
+        story: {
+          id: story.id,
+          name: story.name,
+          description: story.description,
+        },
+        song: {
+          id: song.id,
+          name: song.name,
+          source: song.source,
+          model: song.model,
+          prompt: song.prompt,
+          transcript: song.transcript,
+          costUsd: song.costUsd,
+          lengthSeconds: song.lengthSeconds,
+          path: songPath,
+        },
+        sections: song.sections ?? [],
+        clips: manifest.clips,
+        missingClips,
+      },
+      null,
+      2,
+    ),
+  });
+
   zipEntries.push({
     path: "README.txt",
     data: [
@@ -197,9 +250,12 @@ export async function GET(_req: Request, { params }: Ctx) {
       "",
       "Import timeline.fcpxml into DaVinci Resolve.",
       "Media paths are relative to this extracted folder.",
-      "Each storyboard clip is placed at the start of its song-analysis block.",
+      "Each storyboard clip is placed at the start of its song-analysis block",
+      "(or at its explicit timeline position when set in the editor).",
       "When multiple clips share the same block start time, they are placed on separate video lanes.",
       "Clips with generated video use that video; otherwise the latest clip image is used as a still.",
+      "Captions/subtitles, when present, are exported as subtitles.srt.",
+      "Project metadata and generation prompts are exported as metadata.json.",
       "",
     ].join("\n"),
   });
@@ -312,23 +368,32 @@ function xmlEscape(value: string) {
 }
 
 /**
- * Picks the best media for a clip: the NEWEST generated video if one exists
- * (highest position), otherwise the NEWEST generated image. Videos take
- * precedence over stills (asset hierarchy), matching what the storyboard
- * preview shows.
+ * Picks the best media for a clip: the EXPLICITLY SELECTED video/image when the
+ * referenced row exists (selectedVideoId wins over selectedImageId), otherwise
+ * the NEWEST generated video if one exists (highest position), otherwise the
+ * NEWEST generated image. Videos take precedence over stills (asset hierarchy),
+ * matching what the storyboard preview shows.
  */
 function latestClipMedia(
-  clip: { id: string },
-  clipVideos: Array<{ ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null; durationSeconds: number | null }>,
-  clipImages: Array<{ ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null }>,
+  clip: { id: string; selectedVideoId: string | null; selectedImageId: string | null },
+  clipVideos: Array<{ id: string; ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null; durationSeconds: number | null }>,
+  clipImages: Array<{ id: string; ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null }>,
 ): { media: { s3Key: string; mimeType: string | null; durationSeconds?: number | null }; kind: "video" | "image" } | null {
-  const video = pickLatest(
-    clipVideos.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id),
-  );
-  const image = pickLatest(
-    clipImages.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id),
-  );
+  const videos = clipVideos.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id);
+  const images = clipImages.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id);
+
+  if (clip.selectedVideoId) {
+    const selected = videos.find((item) => item.id === clip.selectedVideoId);
+    if (selected) return { media: selected, kind: "video" };
+  }
+  if (clip.selectedImageId) {
+    const selected = images.find((item) => item.id === clip.selectedImageId);
+    if (selected) return { media: selected, kind: "image" };
+  }
+
+  const video = pickLatest(videos);
   if (video) return { media: video, kind: "video" };
+  const image = pickLatest(images);
   if (image) return { media: image, kind: "image" };
   return null;
 }

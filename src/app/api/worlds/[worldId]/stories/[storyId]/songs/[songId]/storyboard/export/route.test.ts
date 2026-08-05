@@ -42,6 +42,27 @@ function zipEntryNames(buf: Buffer): string[] {
   return names;
 }
 
+/** Extracts one entry's stored bytes (uncompressed) from a streamed ZIP buffer. */
+function zipEntry(buf: Buffer, name: string): Buffer {
+  const eocd = buf.indexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const count = buf.readUInt16LE(eocd + 10);
+  const cdOffset = buf.readUInt32LE(eocd + 16);
+  let ptr = cdOffset;
+  for (let i = 0; i < count; i++) {
+    const nameLen = buf.readUInt16LE(ptr + 28);
+    const extraLen = buf.readUInt16LE(ptr + 30);
+    const commentLen = buf.readUInt16LE(ptr + 32);
+    const entryName = buf.subarray(ptr + 46, ptr + 46 + nameLen).toString("utf8");
+    if (entryName === name) {
+      const size = buf.readUInt32LE(ptr + 20);
+      const offset = buf.readUInt32LE(ptr + 42);
+      return buf.subarray(offset + 30 + nameLen, offset + 30 + nameLen + size);
+    }
+    ptr += 46 + nameLen + extraLen + commentLen;
+  }
+  throw new Error(`entry not found: ${name}`);
+}
+
 const chainFor = (value: unknown): any =>
   new Proxy(Promise.resolve(value), {
     get(target, prop) {
@@ -62,6 +83,7 @@ const ctx = {
 };
 
 const story = { id: "s1", worldId: "w1", name: "My Story", description: "d" };
+const world = { id: "w1", name: "My World" };
 const song = {
   id: "song1",
   storyId: "s1",
@@ -98,6 +120,7 @@ describe("storyboard export route", () => {
   it("returns a streamed ZIP response with correct headers and entries", async () => {
     vi.mocked(db.select)
       .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
       .mockImplementationOnce(() => chainFor([song])) // story_songs
       .mockImplementationOnce(() => chainFor(clips)) // song_clips
       .mockImplementationOnce(() => chainFor(clipImages)) // images
@@ -125,6 +148,7 @@ describe("storyboard export route", () => {
       "clips/01-01-opening.png",
       "timeline.fcpxml",
       "timeline.json",
+      "metadata.json",
       "README.txt",
     ]);
 
@@ -147,6 +171,7 @@ describe("storyboard export route", () => {
   it("returns 404 when the song is archived", async () => {
     vi.mocked(db.select)
       .mockImplementationOnce(() => chainFor([story]))
+      .mockImplementationOnce(() => chainFor([world]))
       .mockImplementationOnce(() => chainFor([{ ...song, archived: true }]));
 
     const res = await GET(new Request("http://localhost/export"), ctx);
@@ -157,6 +182,7 @@ describe("storyboard export route", () => {
   it("prefers the generated video over the image for a clip", async () => {
     const clipWithVideo = { ...clips[0], id: "c2" };
     const video = {
+      id: "v1",
       ownerKind: "song_clip",
       ownerId: "c2",
       position: 2,
@@ -166,6 +192,7 @@ describe("storyboard export route", () => {
     };
     vi.mocked(db.select)
       .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
       .mockImplementationOnce(() => chainFor([song])) // story_songs
       .mockImplementationOnce(() => chainFor([clipWithVideo])) // song_clips
       .mockImplementationOnce(() => chainFor([{ ...clipImages[0], ownerId: "c2" }])) // images
@@ -177,10 +204,75 @@ describe("storyboard export route", () => {
     expect(getObjectStream).toHaveBeenCalledWith("clips/c2.mp4");
   });
 
+  it("honors explicit clip timing, transition, and selected asset", async () => {
+    const clipWithEdits = {
+      ...clips[0],
+      id: "c3",
+      startSeconds: 3,
+      durationSeconds: 5,
+      transition: "fade",
+      selectedVideoId: "v-old",
+      selectedImageId: null,
+    };
+    const videos = [
+      { id: "v-new", ownerKind: "song_clip", ownerId: "c3", position: 2, s3Key: "clips/c3-new.mp4", mimeType: "video/mp4", durationSeconds: 8 },
+      { id: "v-old", ownerKind: "song_clip", ownerId: "c3", position: 0, s3Key: "clips/c3-old.mp4", mimeType: "video/mp4", durationSeconds: 6 },
+    ];
+    vi.mocked(db.select)
+      .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
+      .mockImplementationOnce(() => chainFor([song])) // story_songs
+      .mockImplementationOnce(() => chainFor([clipWithEdits])) // song_clips
+      .mockImplementationOnce(() => chainFor([clipImages])) // images
+      .mockImplementationOnce(() => chainFor(videos)); // videos
+
+    const res = await GET(new Request("http://localhost/export"), ctx);
+    expect(res.status).toBe(200);
+    const body = await readStream(res.body!);
+
+    // The explicitly selected (older) video is streamed, not the newest one.
+    expect(getObjectStream).toHaveBeenCalledWith("clips/c3-old.mp4");
+    expect(getObjectStream).not.toHaveBeenCalledWith("clips/c3-new.mp4");
+
+    const timeline = JSON.parse(zipEntry(body, "timeline.json").toString("utf8"));
+    expect(timeline.clips[0]).toMatchObject({
+      startSeconds: 3,
+      durationSeconds: 5,
+      transition: "fade",
+    });
+  });
+
+  it("exports subtitles.srt and metadata.json when the song has captions", async () => {
+    const srt = "1\n00:00:00,000 --> 00:00:02,000\nHello world\n";
+    vi.mocked(db.select)
+      .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
+      .mockImplementationOnce(() => chainFor([{ ...song, subtitles: srt, prompt: "a prompt", model: "m1" }])) // story_songs
+      .mockImplementationOnce(() => chainFor(clips)) // song_clips
+      .mockImplementationOnce(() => chainFor(clipImages)) // images
+      .mockImplementationOnce(() => chainFor([])); // videos
+
+    const res = await GET(new Request("http://localhost/export"), ctx);
+    expect(res.status).toBe(200);
+    const body = await readStream(res.body!);
+
+    const names = zipEntryNames(body);
+    expect(names).toContain("subtitles.srt");
+    expect(names).toContain("metadata.json");
+    expect(zipEntry(body, "subtitles.srt").toString("utf8")).toBe(srt);
+
+    const metadata = JSON.parse(zipEntry(body, "metadata.json").toString("utf8"));
+    expect(metadata.world).toEqual({ id: "w1", name: "My World" });
+    expect(metadata.story.name).toBe("My Story");
+    expect(metadata.song).toMatchObject({ name: "My Song", prompt: "a prompt", model: "m1" });
+    expect(metadata.sections).toHaveLength(1);
+  });
+
   it("collects clips with no media into missingClips", async () => {
     const orphan = { ...clips[0], id: "c-orphan" };
     vi.mocked(db.select)
       .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
       .mockImplementationOnce(() => chainFor([song])) // story_songs
       .mockImplementationOnce(() => chainFor([clips[0], orphan])) // song_clips (orphan has no media)
       .mockImplementationOnce(() => chainFor([clipImages])) // images
@@ -197,6 +289,7 @@ describe("storyboard export route", () => {
     vi.mocked(headObject).mockRejectedValueOnce(new Error("head failed"));
     vi.mocked(db.select)
       .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
       .mockImplementationOnce(() => chainFor([song])) // story_songs
       .mockImplementationOnce(() => chainFor(clips)) // song_clips
       .mockImplementationOnce(() => chainFor(clipImages)) // images
