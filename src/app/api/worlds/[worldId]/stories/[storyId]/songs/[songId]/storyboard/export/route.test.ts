@@ -299,4 +299,23 @@ describe("storyboard export route", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-length")).toBeNull();
   });
+
+  it("returns 409 before streaming when a media object is missing", async () => {
+    const missing = Object.assign(new Error("no such key"), {
+      Code: "NoSuchKey",
+      $metadata: { httpStatusCode: 404 },
+    });
+    vi.mocked(headObject).mockRejectedValueOnce(missing); // song mp3 HEAD
+    vi.mocked(db.select)
+      .mockImplementationOnce(() => chainFor([story])) // stories
+      .mockImplementationOnce(() => chainFor([world])) // worlds
+      .mockImplementationOnce(() => chainFor([song])) // story_songs
+      .mockImplementationOnce(() => chainFor(clips)) // song_clips
+      .mockImplementationOnce(() => chainFor(clipImages)) // images
+      .mockImplementationOnce(() => chainFor([])); // videos
+
+    const res = await GET(new Request("http://localhost/export"), ctx);
+    expect(res.status).toBe(409);
+    expect(getObjectStream).not.toHaveBeenCalled();
+  });
 });

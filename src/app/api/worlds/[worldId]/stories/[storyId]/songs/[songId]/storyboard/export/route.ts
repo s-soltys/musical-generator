@@ -84,16 +84,27 @@ export async function GET(_req: Request, { params }: Ctx) {
     const selection = latestClipMedia(clip, clipVideos, clipImages);
     if (selection) mediaToSize.add(selection.media.s3Key);
   }
+  const missingKeys = new Set<string>();
   await Promise.all(
     [...mediaToSize].map(async (key) => {
       try {
         const { contentLength } = await headObject(key);
         if (contentLength != null) sizeByKey.set(key, contentLength);
-      } catch {
-        // Missing size only means we omit Content-Length, not the entry.
+      } catch (error) {
+        // Definitively missing objects fail the export up front (a ZIP stream
+        // can't recover mid-flight). Transient HEAD errors only mean we omit
+        // the exact Content-Length and fall back to chunked encoding.
+        if (isMissingObject(error)) missingKeys.add(key);
       }
     }),
   );
+
+  if (missingKeys.size > 0) {
+    return jsonError(
+      409,
+      `Some storyboard media is missing from storage: ${[...missingKeys].join(", ")}`,
+    );
+  }
 
   const zipEntries: ZipStreamEntry[] = [
     {
@@ -365,6 +376,13 @@ function xmlEscape(value: string) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
+}
+
+/** True when the S3 error means the object does not exist (404 / NoSuchKey). */
+function isMissingObject(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const err = error as { Code?: string; $metadata?: { httpStatusCode?: number } };
+  return err.Code === "NoSuchKey" || err.$metadata?.httpStatusCode === 404;
 }
 
 /**
