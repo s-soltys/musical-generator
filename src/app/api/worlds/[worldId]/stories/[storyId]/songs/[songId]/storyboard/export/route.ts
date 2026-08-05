@@ -4,7 +4,7 @@ import { images, songClips, stories, storySongs, videos, worlds } from "@/db/sch
 import type { SongSection } from "@/db/schema";
 import { jsonError } from "@/lib/server";
 import { getObjectStream, headObject } from "@/lib/storage";
-import { pickLatest } from "@/lib/utils";
+import { selectClipMedia } from "@/lib/utils";
 import {
   createZipStream,
   zipStreamContentLength,
@@ -81,8 +81,11 @@ export async function GET(_req: Request, { params }: Ctx) {
   const sizeByKey = new Map<string, number>();
   const mediaToSize = new Set<string>([song.s3Key]);
   for (const clip of clips) {
-    const selection = latestClipMedia(clip, clipVideos, clipImages);
-    if (selection) mediaToSize.add(selection.media.s3Key);
+    const selection = selectClipMedia(clipWithMedia(clip, clipVideos, clipImages));
+    if (selection.video || selection.image) {
+      const media = selection.video ?? selection.image!;
+      mediaToSize.add(media.s3Key);
+    }
   }
   const missingKeys = new Set<string>();
   await Promise.all(
@@ -116,7 +119,21 @@ export async function GET(_req: Request, { params }: Ctx) {
 
   const exportClips: ExportClip[] = [];
   const missingClips: Array<{ id: string; description: string; sectionIndex: number }> = [];
-  const lanesByStart = new Map<number, number>();
+  // Overlap-aware lane assignment: each clip goes on the first lane whose last
+  // clip ends at or before this clip's start; otherwise a new lane is opened.
+  // Same-start clips therefore land on separate lanes, and overlapping explicit
+  // windows can never share a track.
+  const lanes: Array<{ end: number }> = [];
+  const laneOf = (start: number, duration: number): number => {
+    for (let i = 0; i < lanes.length; i++) {
+      if (lanes[i].end <= start) {
+        lanes[i] = { end: start + duration };
+        return i;
+      }
+    }
+    lanes.push({ end: start + duration });
+    return lanes.length - 1;
+  };
 
   for (const clip of clips) {
     const section = song.sections?.[clip.sectionIndex];
@@ -129,9 +146,10 @@ export async function GET(_req: Request, { params }: Ctx) {
       continue;
     }
 
-    const selection = latestClipMedia(clip, clipVideos, clipImages);
+    const { video, image } = selectClipMedia(clipWithMedia(clip, clipVideos, clipImages));
+    const media = video ?? image;
 
-    if (!selection) {
+    if (!media) {
       missingClips.push({
         id: clip.id,
         description: clip.description,
@@ -140,16 +158,25 @@ export async function GET(_req: Request, { params }: Ctx) {
       continue;
     }
 
-    const { media, kind } = selection;
+    const kind: "video" | "image" = video ? "video" : "image";
     // Explicit per-clip timing wins; otherwise fall back to the song-analysis
-    // block (section start, even share bounded by the block duration).
+    // block (section start, share bounded by the block duration).
     const blockStart = clip.startSeconds ?? section.startSeconds;
     const blockDuration = Math.max(1, section.endSeconds - section.startSeconds);
-    const mediaDuration =
-      clip.durationSeconds ??
-      (kind === "video" ? media.durationSeconds || Math.min(blockDuration, 8) : blockDuration);
-    const lane = (lanesByStart.get(blockStart) ?? 0) + 1;
-    lanesByStart.set(blockStart, lane);
+    // Defaults: videos use their own duration; stills fill the remaining
+    // section time from their (possibly explicit) start.
+    const remainingInSection = Math.max(1, section.endSeconds - blockStart);
+    const defaultMediaDuration =
+      kind === "video"
+        ? video?.durationSeconds || Math.min(blockDuration, 8)
+        : remainingInSection;
+    // Never run past the sequence end — a clip placed beyond the song duration
+    // would be silently truncated out of the timeline by the NLE.
+    const mediaDuration = Math.min(
+      clip.durationSeconds ?? defaultMediaDuration,
+      Math.max(1, songDuration - blockStart),
+    );
+    const lane = laneOf(blockStart, mediaDuration) + 1;
 
     const ext = extensionFor(media.s3Key, media.mimeType, kind === "video" ? "mp4" : "png");
     const fileName = `${String(clip.sectionIndex + 1).padStart(2, "0")}-${String(
@@ -267,6 +294,8 @@ export async function GET(_req: Request, { params }: Ctx) {
       "Clips with generated video use that video; otherwise the latest clip image is used as a still.",
       "Captions/subtitles, when present, are exported as subtitles.srt.",
       "Project metadata and generation prompts are exported as metadata.json.",
+      "Per-clip transitions (cut/fade/dissolve) are recorded in timeline.json;",
+      "the FCPXML import does not encode transition effects yet.",
       "",
     ].join("\n"),
   });
@@ -386,32 +415,18 @@ function isMissingObject(error: unknown): boolean {
 }
 
 /**
- * Picks the best media for a clip: the EXPLICITLY SELECTED video/image when the
- * referenced row exists (selectedVideoId wins over selectedImageId), otherwise
- * the NEWEST generated video if one exists (highest position), otherwise the
- * NEWEST generated image. Videos take precedence over stills (asset hierarchy),
- * matching what the storyboard preview shows.
+ * Attaches a clip's media arrays (filtered from the batch queries) so the
+ * shared `selectClipMedia` hierarchy can be applied server-side — the single
+ * source of truth for asset selection shared with the client preview.
  */
-function latestClipMedia(
+function clipWithMedia(
   clip: { id: string; selectedVideoId: string | null; selectedImageId: string | null },
   clipVideos: Array<{ id: string; ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null; durationSeconds: number | null }>,
   clipImages: Array<{ id: string; ownerKind: string; ownerId: string; position: number; s3Key: string; mimeType: string | null }>,
-): { media: { s3Key: string; mimeType: string | null; durationSeconds?: number | null }; kind: "video" | "image" } | null {
-  const videos = clipVideos.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id);
-  const images = clipImages.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id);
-
-  if (clip.selectedVideoId) {
-    const selected = videos.find((item) => item.id === clip.selectedVideoId);
-    if (selected) return { media: selected, kind: "video" };
-  }
-  if (clip.selectedImageId) {
-    const selected = images.find((item) => item.id === clip.selectedImageId);
-    if (selected) return { media: selected, kind: "image" };
-  }
-
-  const video = pickLatest(videos);
-  if (video) return { media: video, kind: "video" };
-  const image = pickLatest(images);
-  if (image) return { media: image, kind: "image" };
-  return null;
+) {
+  return {
+    ...clip,
+    videos: clipVideos.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id),
+    images: clipImages.filter((item) => item.ownerKind === "song_clip" && item.ownerId === clip.id),
+  };
 }

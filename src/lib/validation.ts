@@ -63,6 +63,9 @@ export const songSectionSchema = z.object({
 
 export const clipTransitionSchema = z.enum(["cut", "fade", "dissolve"]);
 
+/** Absolute sanity cap for timeline fields (song-level bounds are applied at export). */
+const TIMELINE_MAX_SECONDS = 86400;
+
 /**
  * Fields editable on an existing storyboard clip. All optional; explicit
  * `null` clears an optional value (timing, transition, asset selection).
@@ -70,8 +73,8 @@ export const clipTransitionSchema = z.enum(["cut", "fade", "dissolve"]);
 export const clipUpdateSchema = z
   .object({
     description: z.string().trim().min(1).max(2000).optional(),
-    startSeconds: z.number().int().nonnegative().nullable().optional(),
-    durationSeconds: z.number().int().positive().nullable().optional(),
+    startSeconds: z.number().int().min(0).max(TIMELINE_MAX_SECONDS).nullable().optional(),
+    durationSeconds: z.number().int().min(1).max(TIMELINE_MAX_SECONDS).nullable().optional(),
     transition: clipTransitionSchema.nullable().optional(),
     selectedVideoId: z.string().uuid().nullable().optional(),
     selectedImageId: z.string().uuid().nullable().optional(),

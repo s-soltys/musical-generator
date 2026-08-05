@@ -40,12 +40,26 @@ export function StoryboardPreview({
 
     const allExplicit = sectionClips.every((c) => c.startSeconds != null);
     if (allExplicit) {
-      const current = sectionClips.find((clip) => {
-        const start = clip.startSeconds!;
-        const end = start + (clip.durationSeconds ?? 0);
-        return currentTime >= start && currentTime < end;
-      });
-      return current ?? sectionClips[sectionClips.length - 1];
+      // Window i spans [start_i, next start) — the last clip runs to the
+      // section end. An explicit duration narrows the window when set. This
+      // keeps clips with a start but no duration visible instead of
+      // zero-width, and never shows the wrong clip during gaps.
+      for (let i = 0; i < sectionClips.length; i++) {
+        const start = sectionClips[i].startSeconds!;
+        const nextStart =
+          i < sectionClips.length - 1
+            ? sectionClips[i + 1].startSeconds!
+            : activeSection.endSeconds;
+        const durationEnd =
+          sectionClips[i].durationSeconds != null
+            ? start + sectionClips[i].durationSeconds!
+            : nextStart;
+        const end = Math.min(nextStart, durationEnd);
+        if (currentTime >= start && currentTime < end) return sectionClips[i];
+      }
+      // Playhead before the first explicit start: hold the first clip.
+      if (currentTime < sectionClips[0].startSeconds!) return sectionClips[0];
+      return sectionClips[sectionClips.length - 1];
     }
 
     const sectionDuration = activeSection.endSeconds - activeSection.startSeconds;

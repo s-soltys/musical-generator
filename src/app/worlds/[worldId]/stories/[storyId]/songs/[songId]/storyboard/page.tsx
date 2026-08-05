@@ -395,6 +395,8 @@ export default function StoryboardPage() {
     { id: "bulk" as const, label: "Bulk image generation", error: generateBulkImages.error },
     { id: "video" as const, label: "Video generation", error: generateVideo.error },
     { id: "image" as const, label: "Image generation", error: generateSingleImage.error },
+    { id: "clip" as const, label: "Clip edit", error: updateClip.error },
+    { id: "reorder" as const, label: "Clip reorder", error: reorderClips.error },
   ].filter((op) => op.error);
 
   const retryFailedOp = useCallback(
@@ -414,7 +416,9 @@ export default function StoryboardPage() {
     generateBulkImages.reset();
     generateVideo.reset();
     generateSingleImage.reset();
-  }, [transcribe, analyze, update, generateBulkImages, generateVideo, generateSingleImage]);
+    updateClip.reset();
+    reorderClips.reset();
+  }, [transcribe, analyze, update, generateBulkImages, generateVideo, generateSingleImage, updateClip, reorderClips]);
 
   const isSaving = update.isPending;
   const isTranscribing = transcribe.isPending;
