@@ -61,6 +61,31 @@ export const songSectionSchema = z.object({
   scenes: z.string(),
 });
 
+export const clipTransitionSchema = z.enum(["cut", "fade", "dissolve"]);
+
+/**
+ * Fields editable on an existing storyboard clip. All optional; explicit
+ * `null` clears an optional value (timing, transition, asset selection).
+ */
+export const clipUpdateSchema = z
+  .object({
+    description: z.string().trim().min(1).max(2000).optional(),
+    startSeconds: z.number().int().nonnegative().nullable().optional(),
+    durationSeconds: z.number().int().positive().nullable().optional(),
+    transition: clipTransitionSchema.nullable().optional(),
+    selectedVideoId: z.string().uuid().nullable().optional(),
+    selectedImageId: z.string().uuid().nullable().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one field must be provided",
+  });
+
+/** Reorder request: a permutation of one section's clip ids. */
+export const clipReorderSchema = z.object({
+  sectionIndex: z.number().int().nonnegative(),
+  orderedClipIds: z.array(z.string().uuid()).min(1),
+});
+
 /**
  * Fields editable on an existing song. Includes `subtitles` (SRT) and `sections`
  * so the storyboard editor's debounced autosave can persist them.

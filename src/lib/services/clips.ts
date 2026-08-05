@@ -67,3 +67,44 @@ export async function deleteClip(worldId: string, storyId: string, songId: strin
     .returning({ id: songClips.id });
   return Boolean(row);
 }
+
+/**
+ * Reorders the clips of one section by assigning positions 0..n-1 in the given
+ * order. The list must be a permutation of the section's current clip ids.
+ * Returns `null` when the song does not exist in this world/story, or
+ * `"mismatch"` when the ids don't exactly match the section's clips.
+ */
+export async function reorderClips(
+  worldId: string,
+  storyId: string,
+  songId: string,
+  sectionIndex: number,
+  orderedClipIds: string[],
+): Promise<"ok" | "not_found" | "mismatch"> {
+  if (!(await songExists(worldId, storyId, songId))) return "not_found";
+
+  const rows = await db
+    .select({ id: songClips.id })
+    .from(songClips)
+    .where(and(eq(songClips.songId, songId), eq(songClips.sectionIndex, sectionIndex)));
+
+  const existing = new Set(rows.map((row) => row.id));
+  if (
+    orderedClipIds.length !== rows.length ||
+    orderedClipIds.some((id) => !existing.has(id)) ||
+    new Set(orderedClipIds).size !== orderedClipIds.length
+  ) {
+    return "mismatch";
+  }
+
+  await db.transaction(async (tx) => {
+    for (let i = 0; i < orderedClipIds.length; i++) {
+      await tx
+        .update(songClips)
+        .set({ position: i, updatedAt: new Date() })
+        .where(and(eq(songClips.id, orderedClipIds[i]), eq(songClips.songId, songId)));
+    }
+  });
+
+  return "ok";
+}

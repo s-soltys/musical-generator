@@ -200,6 +200,9 @@ export const storySongs = pgTable(
   ],
 );
 
+export const clipTransitions = ["cut", "fade", "dissolve"] as const;
+export type ClipTransition = (typeof clipTransitions)[number];
+
 export const songClips = pgTable(
   "song_clips",
   {
@@ -210,6 +213,21 @@ export const songClips = pgTable(
     sectionIndex: integer("section_index").notNull(),
     description: text("description").notNull(),
     position: integer("position").notNull().default(0),
+    /**
+     * Optional explicit timeline placement. When both are null the clip is
+     * auto-placed inside its section (section start + even share of duration).
+     */
+    startSeconds: integer("start_seconds"),
+    durationSeconds: integer("duration_seconds"),
+    /** Transition style used when this clip follows the previous one. */
+    transition: text("transition", { enum: clipTransitions }),
+    /**
+     * Optional explicit asset selection: prefer a specific generated video or
+     * image over the newest one. Plain uuid refs (no FK) — the reader falls
+     * back to the latest asset when the referenced row no longer exists.
+     */
+    selectedVideoId: uuid("selected_video_id"),
+    selectedImageId: uuid("selected_image_id"),
     ...timestamps,
   },
   (t) => [

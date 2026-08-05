@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { deleteObject } from "@/lib/storage";
 import { jsonError } from "@/lib/server";
 import { updateClip, deleteClip } from "@/lib/services/clips";
+import { clipUpdateSchema } from "@/lib/validation";
 
 export async function PATCH(
   request: Request,
@@ -22,13 +23,12 @@ export async function PATCH(
 
   try {
     const body = await request.json();
-    const { description } = body;
-
-    if (!description) {
-      return jsonError(400, "Missing description");
+    const parsed = clipUpdateSchema.safeParse(body);
+    if (!parsed.success) {
+      return jsonError(400, "Invalid clip update", parsed.error.flatten());
     }
 
-    const updated = await updateClip(worldId, storyId, songId, clipId, { description });
+    const updated = await updateClip(worldId, storyId, songId, clipId, parsed.data);
     if (!updated) return jsonError(404, "Clip not found");
 
     return Response.json(updated);

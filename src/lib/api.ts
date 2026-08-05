@@ -122,6 +122,11 @@ export type SongClipDto = {
   sectionIndex: number;
   description: string;
   position: number;
+  startSeconds: number | null;
+  durationSeconds: number | null;
+  transition: "cut" | "fade" | "dissolve" | null;
+  selectedVideoId: string | null;
+  selectedImageId: string | null;
   images?: ImageDto[];
   videos?: VideoDto[];
 };
