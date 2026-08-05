@@ -275,6 +275,7 @@ export async function GET(_req: Request, { params }: Ctx) {
         sections: song.sections ?? [],
         clips: manifest.clips,
         missingClips,
+        subtitles: hasSubtitles ? "subtitles.srt" : null,
       },
       null,
       2,

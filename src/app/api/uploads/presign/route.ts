@@ -5,6 +5,7 @@ import {
   characters,
   images,
   locations,
+  songClips,
   stories,
   worlds,
   type ImageOwnerKind,
@@ -35,6 +36,10 @@ async function ownerExists(kind: ImageOwnerKind, id: string): Promise<boolean> {
   }
   if (kind === "story_mood") {
     const [r] = await db.select({ id: stories.id }).from(stories).where(eq(stories.id, id));
+    return Boolean(r);
+  }
+  if (kind === "song_clip") {
+    const [r] = await db.select({ id: songClips.id }).from(songClips).where(eq(songClips.id, id));
     return Boolean(r);
   }
   return false;
