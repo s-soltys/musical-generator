@@ -17,6 +17,7 @@ interface ClipCardProps {
   onGenerateImage: () => void;
   onGenerateVideo: () => void;
   onMediaError: () => void;
+  simplified?: boolean;
 }
 
 export function ClipCard({
@@ -30,6 +31,7 @@ export function ClipCard({
   onGenerateImage,
   onGenerateVideo,
   onMediaError,
+  simplified = false,
 }: ClipCardProps) {
   // Mirrors the ZIP export's asset hierarchy (selected > newest video > newest image).
   const { video: clipVideo, image: clipImage } = selectClipMedia(clip);
@@ -151,7 +153,8 @@ export function ClipCard({
         </div>
       </div>
 
-      {/* Timeline editing row: timing + transition */}
+      {/* Timeline editing row: timing + transition (hidden in simplified mode) */}
+      {!simplified && (
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--color-border)]/10 pt-1.5">
         <label className="flex items-center gap-1 font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">
           Start
@@ -198,9 +201,10 @@ export function ClipCard({
           </select>
         </label>
       </div>
+      )}
 
-      {/* Asset selection: pick which generated video/image is the active one */}
-      {videos.length > 1 && (
+      {/* Asset selection: pick which generated video/image is the active one (hidden in simplified mode) */}
+      {!simplified && videos.length > 1 && (
         <div className="flex items-center gap-1.5 flex-wrap border-t border-[var(--color-border)]/10 pt-1.5" aria-label="Select clip video">
           <span className="font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">Video</span>
           {assetChip(clip.selectedVideoId == null, "Auto", "Use newest video automatically", () => onUpdate({ selectedVideoId: null }))}
@@ -216,7 +220,7 @@ export function ClipCard({
           )}
         </div>
       )}
-      {images.length > 1 && (
+      {!simplified && images.length > 1 && (
         <div className="flex items-center gap-1.5 flex-wrap border-t border-[var(--color-border)]/10 pt-1.5" aria-label="Select clip image">
           <span className="font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">Image</span>
           {assetChip(clip.selectedImageId == null, "Auto", "Use newest image automatically", () => onUpdate({ selectedImageId: null }))}
@@ -334,16 +338,27 @@ export function ClipCard({
         {/* Generate Image Initial Button (when no media exists and not loading) */}
         {!clipImage && !isGeneratingImg && !hasError && (
           <div className="absolute inset-0 flex items-center justify-center bg-black/30 p-2">
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-8 w-full text-[9px] font-mono uppercase tracking-wider bg-[var(--color-surface)]/80 hover:bg-[var(--color-surface)] border border-[var(--color-border)]/40 text-[var(--color-fg)]"
-              onClick={() => onGenerateImage()}
-              aria-label="Generate image"
-            >
-              <ImageIcon className="h-3 w-3 mr-1.5" />
-              Generate Image
-            </Button>
+            {simplified ? (
+              <button
+                type="button"
+                onClick={() => onGenerateImage()}
+                aria-label="Generate Scene Image"
+                className="rounded-full border border-[var(--color-border)]/30 bg-[var(--color-surface)]/40 px-4 py-1.5 font-mono text-[9px] uppercase tracking-wider text-[var(--color-muted)] hover:text-[var(--color-fg)] hover:bg-[var(--color-surface-2)]/40 transition-colors cursor-pointer"
+              >
+                Generate Scene Image
+              </button>
+            ) : (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-8 w-full text-[9px] font-mono uppercase tracking-wider bg-[var(--color-surface)]/80 hover:bg-[var(--color-surface)] border border-[var(--color-border)]/40 text-[var(--color-fg)]"
+                onClick={() => onGenerateImage()}
+                aria-label="Generate image"
+              >
+                <ImageIcon className="h-3 w-3 mr-1.5" />
+                Generate Image
+              </Button>
+            )}
           </div>
         )}
 

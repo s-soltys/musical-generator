@@ -28,6 +28,16 @@ export default function StoryboardPage() {
   /** Optional audio language hint for transcription. Empty = let the model auto-detect. */
   const [subtitleLanguage, setSubtitleLanguage] = useState("");
 
+  /** Editor mode: beginner shows a friendlier UI; persisted to localStorage. */
+  const [editorMode, setEditorMode] = useState<"beginner" | "advanced">(() => {
+    try {
+      const stored = window.localStorage.getItem("storytelly-editor-mode");
+      return stored === "advanced" ? "advanced" : "beginner";
+    } catch {
+      return "beginner";
+    }
+  });
+
   const songQuery = useQuery({
     queryKey: queryKeys.story.songs(songId),
     queryFn: () =>
@@ -145,6 +155,14 @@ export default function StoryboardPage() {
       setSections(song.sections || []);
     }
   }, [song]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("storytelly-editor-mode", editorMode);
+    } catch {
+      // localStorage unavailable (e.g. privacy mode) — mode just won't persist.
+    }
+  }, [editorMode]);
 
   useEffect(() => {
     if (!song) return;
@@ -428,6 +446,29 @@ export default function StoryboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* Editor mode toggle */}
+      <div
+        role="group"
+        aria-label="Editor mode"
+        className="inline-flex items-center self-start rounded-full border border-[var(--color-border)]/30 bg-[var(--color-surface)]/25 p-0.5"
+      >
+        {(["beginner", "advanced"] as const).map((mode) => (
+          <button
+            key={mode}
+            type="button"
+            aria-pressed={editorMode === mode}
+            onClick={() => setEditorMode(mode)}
+            className={`cursor-pointer rounded-full px-3 py-1 font-mono text-[10px] uppercase tracking-widest transition-colors ${
+              editorMode === mode
+                ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+                : "text-[var(--color-muted)] hover:text-[var(--color-fg)]"
+            }`}
+          >
+            {mode}
+          </button>
+        ))}
+      </div>
+
       {/* Top toolbar and stepper */}
       <StoryboardToolbar
         worldId={worldId}
@@ -448,6 +489,22 @@ export default function StoryboardPage() {
         onExport={handleExport}
         exportUrl={exportUrl}
       />
+
+      {editorMode === "beginner" && !songQuery.isError && !songQuery.isLoading && (
+        <div className="border border-[var(--color-border)]/30 bg-[var(--color-surface)]/25 rounded-xl p-4 space-y-1.5">
+          <h2 className="font-mono text-[10px] uppercase tracking-widest font-semibold text-[var(--color-muted)]">
+            What you&apos;re building
+          </h2>
+          <ul className="text-xs text-[var(--color-muted)] space-y-1.5 list-disc pl-4">
+            <li>Your storyboard is a scene-by-scene plan for a music video.</li>
+            <li>Each clip holds one scene: an image (and optionally a video) plus timing.</li>
+            <li>
+              Export ZIP downloads your audio, images, subtitles and a timeline you can open in
+              Final Cut Pro or Premiere.
+            </li>
+          </ul>
+        </div>
+      )}
 
       {songQuery.isError ? (
         <div
@@ -630,6 +687,7 @@ export default function StoryboardPage() {
                     onGenerateImage={handleGenerateImage}
                     onGenerateVideo={handleGenerateVideo}
                     onMediaError={handleMediaError}
+                    simplified={editorMode === "beginner"}
                     isAddingClip={createClip.isPending && createClip.variables?.sectionIndex === idx}
                   />
                 ))
@@ -639,7 +697,9 @@ export default function StoryboardPage() {
                     No sections analyzed yet
                   </p>
                   <p className="text-[10px] text-[var(--color-muted)]/40 mt-1 max-w-xs">
-                    Run &quot;Analyze Storyboard&quot; in the pipeline stepper to generate sections.
+                    {editorMode === "beginner"
+                      ? "Click Analyze above to auto-generate your scene structure from the song."
+                      : "Run &quot;Analyze Storyboard&quot; in the pipeline stepper to generate sections."}
                   </p>
                 </div>
               )}

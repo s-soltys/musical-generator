@@ -20,6 +20,7 @@ interface SectionCardProps {
   onGenerateVideo: (clipId: string) => void;
   onMediaError: () => void;
   isAddingClip: boolean;
+  simplified?: boolean;
 }
 
 export const SectionCard = React.memo(function SectionCard({
@@ -37,6 +38,7 @@ export const SectionCard = React.memo(function SectionCard({
   onGenerateVideo,
   onMediaError,
   isAddingClip,
+  simplified = false,
 }: SectionCardProps) {
   const [description, setDescription] = useState(section.description);
   const [mood, setMood] = useState(section.mood);
@@ -91,7 +93,7 @@ export const SectionCard = React.memo(function SectionCard({
       {/* Editable Fields Layout: Two column layout on larger viewports */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
         {/* Description Field */}
-        <div className="md:col-span-6 space-y-1">
+        <div className={`${simplified ? "md:col-span-12" : "md:col-span-6"} space-y-1`}>
           <label className="font-mono text-[9px] uppercase tracking-widest text-[var(--color-muted)]">Description</label>
           <textarea
             value={description}
@@ -102,8 +104,9 @@ export const SectionCard = React.memo(function SectionCard({
           />
         </div>
 
-        {/* Technical Prompts Fields */}
-        <div className="md:col-span-6 grid grid-cols-1 gap-2.5">
+        {/* Technical Prompts Fields (hidden in simplified mode) */}
+        {!simplified && (
+          <div className="md:col-span-6 grid grid-cols-1 gap-2.5">
           <div className="space-y-1">
             <label className="font-mono text-[9px] uppercase tracking-widest text-[var(--color-muted)]">Mood</label>
             <input
@@ -139,7 +142,8 @@ export const SectionCard = React.memo(function SectionCard({
               className="w-full bg-[var(--color-surface-2)]/30 rounded border border-[var(--color-border)]/20 px-2 py-1.5 text-[11px] text-[var(--color-fg)] placeholder-[var(--color-muted)]/40 focus:outline-none focus:border-[var(--color-accent)]/50 transition-colors"
             />
           </div>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Generated Clips */}

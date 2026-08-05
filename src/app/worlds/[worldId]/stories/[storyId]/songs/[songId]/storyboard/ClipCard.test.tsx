@@ -124,4 +124,12 @@ describe("ClipCard editing controls", () => {
     );
     expect(screen.queryByLabelText("Select clip video")).not.toBeInTheDocument();
   });
+
+  it("renders in simplified mode without timeline controls and with a Generate Scene Image button", () => {
+    renderClip(baseClip(), { simplified: true });
+    expect(screen.queryByLabelText("Clip start time (seconds)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Clip duration (seconds)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Clip transition")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate Scene Image" })).toBeInTheDocument();
+  });
 });
