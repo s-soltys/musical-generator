@@ -1,7 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { Clapperboard } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 import { StorySongsPanel } from "@/components/StorySongsPanel";
 import { StoryTab } from "@/components/story/StoryTab";
 import { AssetsTab } from "@/components/story/AssetsTab";
@@ -70,36 +73,67 @@ export function ArtifactPanel({
             </span>
           </div>
           <p className="text-sm font-medium truncate">{featuredSong.name}</p>
-          <audio controls src={featuredSong.url} className="w-full h-8 mt-1" />
+          <audio
+            controls
+            src={featuredSong.url}
+            className="w-full h-8 mt-1"
+            aria-label={`Play featured song ${featuredSong.name}`}
+          />
+          <Button
+            asChild
+            size="sm"
+            variant="secondary"
+            className="self-start cursor-pointer"
+          >
+            <Link
+              href={`/worlds/${worldId}/stories/${storyId}/songs/${featuredSong.id}/storyboard`}
+            >
+              <Clapperboard className="h-3.5 w-3.5" /> Open Storyboard
+            </Link>
+          </Button>
         </div>
       )}
 
       {/* Tabs Header */}
-      <div className="flex items-center gap-4 border-b border-[var(--color-border)]/50 pb-2 flex-shrink-0">
-        <button
-          type="button"
-          onClick={() => setActiveTab("story")}
-          className={cn("font-mono text-[10px] uppercase tracking-widest transition cursor-pointer", activeTab === "story" ? "text-[var(--color-accent)] border-b-2 border-[var(--color-accent)] pb-2 -mb-[9px]" : "text-[var(--color-muted)] hover:text-[var(--color-fg)] pb-2 -mb-[9px]")}
-        >
-          Story & Lyrics
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("songs")}
-          className={cn("font-mono text-[10px] uppercase tracking-widest transition cursor-pointer", activeTab === "songs" ? "text-[var(--color-accent)] border-b-2 border-[var(--color-accent)] pb-2 -mb-[9px]" : "text-[var(--color-muted)] hover:text-[var(--color-fg)] pb-2 -mb-[9px]")}
-        >
-          Songs
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab("assets")}
-          className={cn("font-mono text-[10px] uppercase tracking-widest transition cursor-pointer", activeTab === "assets" ? "text-[var(--color-accent)] border-b-2 border-[var(--color-accent)] pb-2 -mb-[9px]" : "text-[var(--color-muted)] hover:text-[var(--color-fg)] pb-2 -mb-[9px]")}
-        >
-          Assets & Logs
-        </button>
+      <div
+        role="tablist"
+        aria-label="Story workspace sections"
+        className="flex items-center gap-4 border-b border-[var(--color-border)]/50 pb-2 flex-shrink-0"
+      >
+        {(
+          [
+            { id: "story", label: "Story & Lyrics" },
+            { id: "songs", label: "Songs" },
+            { id: "assets", label: "Assets & Logs" },
+          ] as const
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`artifact-tab-${tab.id}`}
+            aria-selected={activeTab === tab.id}
+            aria-controls="artifact-tabpanel"
+            onClick={() => setActiveTab(tab.id)}
+            className={cn(
+              "font-mono text-[10px] uppercase tracking-widest transition cursor-pointer",
+              activeTab === tab.id
+                ? "text-[var(--color-accent)] border-b-2 border-[var(--color-accent)] pb-2 -mb-[9px]"
+                : "text-[var(--color-muted)] hover:text-[var(--color-fg)] pb-2 -mb-[9px]",
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
       </div>
 
-      <div className="flex-1 overflow-y-auto pr-1 space-y-4" style={{ scrollbarWidth: "thin" }}>
+      <div
+        role="tabpanel"
+        id="artifact-tabpanel"
+        aria-labelledby={`artifact-tab-${activeTab}`}
+        className="flex-1 overflow-y-auto pr-1 space-y-4"
+        style={{ scrollbarWidth: "thin" }}
+      >
         {activeTab === "story" && (
           <StoryTab
             characters={characters}

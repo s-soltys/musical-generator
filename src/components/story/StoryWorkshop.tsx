@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft, Clapperboard, Loader2, Trash2 } from "lucide-react";
 import { nanoid } from "nanoid";
 import {
   api,
@@ -352,15 +352,67 @@ export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
     sendMessage(labels);
   }
 
-  // ── Loading state ──────────────────────────────────────────────────────────
+  // ── Loading / error states ────────────────────────────────────────────────
+  // The page gates on the four queries that the whole workshop depends on.
+  // On failure, surface a real error with a Retry affordance instead of
+  // showing "Loading…" forever.
+  const gateQueries = [
+    { label: "story", q: storyQ },
+    { label: "characters", q: charsQ },
+    { label: "locations", q: locsQ },
+    { label: "songs", q: songsQ },
+  ];
+  const gateError = gateQueries.find((g) => g.q.isError);
+
+  const retryGate = useCallback(() => {
+    if (storyQ.isError) void storyQ.refetch();
+    if (charsQ.isError) void charsQ.refetch();
+    if (locsQ.isError) void locsQ.refetch();
+    if (songsQ.isError) void songsQ.refetch();
+  }, [storyQ, charsQ, locsQ, songsQ]);
+
+  if (gateError) {
+    const err = gateError.q.error as Error | null;
+    return (
+      <div
+        role="alert"
+        className="p-4 rounded-[var(--radius-control)] border border-[var(--color-danger)]/40 bg-[var(--color-danger)]/10 text-[var(--color-danger)] space-y-2"
+      >
+        <p className="font-mono text-[10px] uppercase tracking-widest font-semibold">
+          Failed to load this story
+        </p>
+        <p className="text-[11px] leading-relaxed">
+          Could not load {gateError.label}: {err?.message || "Unknown error"}
+        </p>
+        <Button size="sm" onClick={retryGate} className="cursor-pointer">
+          Retry
+        </Button>
+      </div>
+    );
+  }
+
   if (!localStory || !charsQ.data || !locsQ.data || !songsQ.data) {
-    return <p className="text-[var(--color-muted)]">Loading…</p>;
+    return (
+      <div
+        role="status"
+        className="flex items-center gap-2 text-[var(--color-muted)]"
+      >
+        <Loader2 className="h-4 w-4 animate-spin" /> Loading…
+      </div>
+    );
   }
 
   const story = localStory;
   const characters = charsQ.data;
   const locations = locsQ.data;
   const songs = songsQ.data;
+
+  // Featured song = the selected one, or the newest non-archived one (songs
+  // are sorted newest-first by the API). Used for the header storyboard link.
+  const nonArchivedSongs = songs.filter((s) => !s.archived);
+  const featuredSong = story.selectedSongId
+    ? nonArchivedSongs.find((s) => s.id === story.selectedSongId) || nonArchivedSongs[0]
+    : nonArchivedSongs[0];
 
   const inputPlaceholder = "Chat with the assistant to build your story and generate a song...";
 
@@ -376,17 +428,29 @@ export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
         </Link>
         <div className="mt-2 flex items-center justify-between gap-3">
           <h1 className="font-mono text-2xl uppercase tracking-widest">{story.name}</h1>
-          <Button
-            variant="ghost"
-            onClick={() => {
-              if (confirm("Delete this story? This cannot be undone.")) del.mutate();
-            }}
-            disabled={del.isPending}
-            size="sm"
-            className="text-[10px] text-[var(--color-muted)] hover:text-[var(--color-danger)] font-mono uppercase tracking-wider cursor-pointer"
-          >
-            <Trash2 className="h-3 w-3 mr-1.5" /> Delete
-          </Button>
+          <div className="flex items-center gap-2">
+            {featuredSong && (
+              <Button asChild variant="outline" size="sm">
+                <Link
+                  href={`/worlds/${worldId}/stories/${storyId}/songs/${featuredSong.id}/storyboard`}
+                  className="font-mono text-[10px] uppercase tracking-wider"
+                >
+                  <Clapperboard className="h-3 w-3" /> Storyboard
+                </Link>
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (confirm("Delete this story? This cannot be undone.")) del.mutate();
+              }}
+              disabled={del.isPending}
+              size="sm"
+              className="text-[10px] text-[var(--color-muted)] hover:text-[var(--color-danger)] font-mono uppercase tracking-wider cursor-pointer"
+            >
+              <Trash2 className="h-3 w-3 mr-1.5" /> Delete
+            </Button>
+          </div>
         </div>
       </div>
 

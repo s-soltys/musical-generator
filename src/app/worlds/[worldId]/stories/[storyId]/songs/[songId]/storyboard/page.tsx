@@ -409,8 +409,31 @@ export default function StoryboardPage() {
         exportUrl={exportUrl}
       />
 
-      {songQuery.isLoading ? (
-        <div className="flex flex-col items-center justify-center py-20 gap-3">
+      {songQuery.isError ? (
+        <div
+          role="alert"
+          className="flex flex-col items-center justify-center py-20 gap-3 border border-[var(--color-danger)]/30 rounded-xl bg-[var(--color-danger)]/5"
+        >
+          <p className="text-xs text-[var(--color-danger)] font-mono uppercase tracking-widest">
+            Failed to load this song
+          </p>
+          <p className="text-[11px] text-[var(--color-muted)] max-w-md text-center">
+            {songQuery.error.message}
+          </p>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => songQuery.refetch()}
+            className="cursor-pointer"
+          >
+            Retry
+          </Button>
+        </div>
+      ) : songQuery.isLoading ? (
+        <div
+          role="status"
+          className="flex flex-col items-center justify-center py-20 gap-3"
+        >
           <Loader2 className="h-8 w-8 animate-spin text-[var(--color-accent)]" />
           <p className="text-xs text-[var(--color-muted)] font-mono uppercase tracking-widest">Loading Storyboard...</p>
         </div>
@@ -444,6 +467,7 @@ export default function StoryboardPage() {
                 className="h-8 w-full accent-[var(--color-accent)] focus:outline-none"
                 onTimeUpdate={handleTimeUpdate}
                 preload="auto"
+                aria-label={`Play song ${song.name}`}
               />
             </div>
 

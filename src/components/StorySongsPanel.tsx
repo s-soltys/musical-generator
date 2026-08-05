@@ -144,7 +144,10 @@ export function StorySongsPanel({
       </div>
 
       {(upload.error || archive.error || generateSong.error) && (
-        <p className="text-xs text-[var(--color-danger)] font-mono">
+        <p
+          role="alert"
+          className="text-xs text-[var(--color-danger)] font-mono"
+        >
           {((upload.error || archive.error || generateSong.error) as Error).message}
         </p>
       )}
@@ -253,7 +256,12 @@ function SongRow({
           </Button>
         </div>
       </div>
-      <audio controls src={song.url} className="h-8 w-full" />
+      <audio
+        controls
+        src={song.url}
+        className="h-8 w-full"
+        aria-label={`Play song ${song.name}`}
+      />
     </article>
   );
 }
