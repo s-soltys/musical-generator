@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type StorySongDto } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
+import { friendlyError } from "@/lib/errors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Archive, Music, Upload, RotateCw } from "lucide-react";
@@ -82,6 +83,8 @@ export function StorySongsPanel({
   });
 
   const items = songs;
+  const error = (upload.error || archive.error || generateSong.error) as Error | null;
+  const errorMessage = error ? friendlyError(error) : null;
 
   return (
     <section className="space-y-2.5 rounded-[var(--radius-control)] border border-[var(--color-border)]/70 bg-[var(--color-surface)]/45 p-3">
@@ -92,6 +95,9 @@ export function StorySongsPanel({
           </h2>
           <p className="mt-1 text-xs text-[var(--color-muted)]">
             Generate with Lyria or upload an MP3.
+          </p>
+          <p className="mt-1 text-xs text-[var(--color-muted)]">
+            AI generation uses your OpenRouter key and may take up to a minute — it can incur API costs.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -143,13 +149,16 @@ export function StorySongsPanel({
         />
       </div>
 
-      {(upload.error || archive.error || generateSong.error) && (
-        <p
-          role="alert"
-          className="text-xs text-[var(--color-danger)] font-mono"
-        >
-          {((upload.error || archive.error || generateSong.error) as Error).message}
-        </p>
+      {error && (
+        <div role="alert" className="text-xs text-[var(--color-danger)] font-mono">
+          <p>{errorMessage}</p>
+          {errorMessage !== error.message && (
+            <details className="mt-1 text-[var(--color-muted)]">
+              <summary className="cursor-pointer">Technical details</summary>
+              <p className="mt-1 break-all whitespace-pre-wrap">{error.message}</p>
+            </details>
+          )}
+        </div>
       )}
 
       {items.length === 0 && !generateSong.isPending ? (
@@ -179,7 +188,7 @@ export function StorySongsPanel({
                 song={song}
                 archiving={archive.isPending}
                 onArchive={() => {
-                  if (confirm("Archive this song?")) archive.mutate(song.id);
+                  if (confirm("Archive this song? It will be hidden from the story list.")) archive.mutate(song.id);
                 }}
                 storyboardHref={`/worlds/${worldId}/stories/${storyId}/songs/${song.id}/storyboard`}
                 isFavorite={selectedSongId === song.id}

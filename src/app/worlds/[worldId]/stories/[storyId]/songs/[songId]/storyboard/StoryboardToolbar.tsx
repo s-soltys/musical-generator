@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ArrowLeft, Loader2, Check, FileAudio, Wand2, Image as ImageIcon, Video, Download, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { OperationStatus } from "@/components/ui/operation-status";
 import { type SongSectionDto, type SongClipDto } from "@/lib/api";
 
 interface StoryboardToolbarProps {
@@ -15,6 +16,9 @@ interface StoryboardToolbarProps {
   isTranscribing: boolean;
   isAnalyzing: boolean;
   isGeneratingBulkImages: boolean;
+  hasError?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
   onTranscribe: () => void;
   onAnalyze: () => void;
   onGenerateBulkImages: () => void;
@@ -32,6 +36,9 @@ export function StoryboardToolbar({
   isTranscribing,
   isAnalyzing,
   isGeneratingBulkImages,
+  hasError,
+  errorMessage,
+  onRetry,
   onTranscribe,
   onGenerateBulkImages,
   onAnalyze,
@@ -128,17 +135,11 @@ export function StoryboardToolbar({
             <ArrowLeft className="h-4 w-4" /> Back to story
           </Link>
           <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-widest text-[var(--color-muted)] bg-[var(--color-surface)]/40 px-2 py-0.5 rounded border border-[var(--color-border)]/20">
-            {isSaving ? (
-              <>
-                <Loader2 className="h-3 w-3 animate-spin text-[var(--color-accent)]" /> 
-                <span className="text-[var(--color-accent)]">Saving...</span>
-              </>
-            ) : (
-              <>
-                <Check className="h-3 w-3 text-emerald-500" /> 
-                <span className="text-emerald-500">Saved</span>
-              </>
-            )}
+            <OperationStatus
+              state={isSaving ? "saving" : hasError ? "error" : "saved"}
+              errorMessage={errorMessage}
+              onRetry={onRetry}
+            />
           </div>
         </div>
       </div>

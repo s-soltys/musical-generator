@@ -13,7 +13,14 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Plus } from "lucide-react";
-import { SettingsPanel } from "@/components/SettingsPanel";
+
+const START_STEPS = [
+  "Create a world (the universe)",
+  "Add characters & locations",
+  "Write a story",
+  "Generate or upload a song",
+  "Open the storyboard and export your video package",
+];
 
 export default function HomePage() {
   const { data, isLoading, error } = useQuery({
@@ -23,8 +30,6 @@ export default function HomePage() {
 
   return (
     <div className="space-y-6">
-      <SettingsPanel />
-
       <div className="flex items-end justify-between">
         <div>
           <h1 className="font-mono text-3xl uppercase tracking-widest">
@@ -48,10 +53,28 @@ export default function HomePage() {
 
       {data && data.length === 0 && (
         <Card>
-          <CardContent className="py-12 text-center">
-            <p className="text-[var(--color-muted)]">
-              No worlds yet. Create the first one.
-            </p>
+          <CardHeader>
+            <CardTitle className="text-base">Start here</CardTitle>
+            <CardDescription>
+              From idea to finished video in five steps.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <ol className="space-y-3">
+              {START_STEPS.map((step, i) => (
+                <li key={step} className="flex items-center gap-3">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface-2)] font-mono text-xs text-[var(--color-muted)]">
+                    {i + 1}
+                  </span>
+                  <span className="text-xs text-[var(--color-muted)]">
+                    {step}
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <Button asChild>
+              <Link href="/worlds/new">Create your first world</Link>
+            </Button>
           </CardContent>
         </Card>
       )}

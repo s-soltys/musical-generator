@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { Plus } from "lucide-react";
 import { type CharacterDto, type LocationDto } from "@/lib/api";
 import type { ImageOwnerKind } from "@/db/schema";
@@ -21,6 +22,7 @@ export function InlineEntityList({
   loading,
   items,
   empty,
+  createHref,
 }: {
   title: string;
   kindLabel: string;
@@ -32,6 +34,7 @@ export function InlineEntityList({
   loading: boolean;
   items?: NamedEntity[];
   empty: string;
+  createHref?: string;
 }) {
   const [adding, setAdding] = useState(false);
 
@@ -66,7 +69,16 @@ export function InlineEntityList({
         {loading ? (
           <p className="text-sm text-[var(--color-muted)]">Loading…</p>
         ) : !items || items.length === 0 ? (
-          <p className="text-sm text-[var(--color-muted)]">{empty}</p>
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-sm text-[var(--color-muted)]">{empty}</p>
+            {createHref && (
+              <Button asChild size="sm" variant="secondary">
+                <Link href={createHref}>
+                  <Plus className="h-4 w-4" /> Add {kindLabel}
+                </Link>
+              </Button>
+            )}
+          </div>
         ) : (
           items.map((item) => (
             <InlineEntityRow

@@ -235,7 +235,7 @@ export default function StoryboardPage() {
     if (
       song?.sections &&
       !confirm(
-        "Warning: Re-generating the analysis will overwrite your current storyboard sections. This will also delete ALL existing clips, generated images, and videos associated with this song. This action cannot be undone. Are you sure you want to proceed?"
+        "Re-generating will overwrite your current sections. This will also delete ALL existing clips, generated images, and videos associated with this song. This action cannot be undone. Are you sure you want to proceed?"
       )
     ) {
       return;
@@ -285,7 +285,7 @@ export default function StoryboardPage() {
   }, [clips, reorderClips]);
 
   const handleDeleteClip = useCallback((clipId: string) => {
-    if (confirm("Delete this clip and its generated videos? Existing image objects are not deleted.")) {
+    if (confirm("Delete this clip? Its generated videos will be removed from the storyboard.")) {
       deleteClip.mutate(clipId);
     }
   }, [deleteClip]);
@@ -439,6 +439,9 @@ export default function StoryboardPage() {
         isTranscribing={isTranscribing}
         isAnalyzing={isAnalyzing}
         isGeneratingBulkImages={isGeneratingBulkImages}
+        hasError={!!update.error}
+        errorMessage={update.error?.message}
+        onRetry={() => update.mutate({ subtitles, sections })}
         onTranscribe={handleTranscribe}
         onAnalyze={handleAnalyze}
         onGenerateBulkImages={handleGenerateBulkImages}

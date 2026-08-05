@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Clapperboard, Loader2, Trash2 } from "lucide-react";
+import { Clapperboard, Loader2, Trash2 } from "lucide-react";
 import { nanoid } from "nanoid";
 import {
   api,
@@ -15,6 +15,7 @@ import {
   type StorySongDto,
 } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 import { Button } from "@/components/ui/button";
 import { ConversationThread } from "./ConversationThread";
 import { ChatInput } from "./ChatInput";
@@ -420,12 +421,13 @@ export function StoryWorkshop({ worldId, storyId }: StoryWorkshopProps) {
     <div className="space-y-5">
       {/* Header */}
       <div>
-        <Link
-          href={`/worlds/${worldId}`}
-          className="inline-flex items-center gap-1 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)]"
-        >
-          <ArrowLeft className="h-4 w-4" /> Back to world
-        </Link>
+        <Breadcrumbs
+          items={[
+            { label: "Worlds", href: "/" },
+            { label: story.name, href: `/worlds/${worldId}` },
+            { label: "Story" },
+          ]}
+        />
         <div className="mt-2 flex items-center justify-between gap-3">
           <h1 className="font-mono text-2xl uppercase tracking-widest">{story.name}</h1>
           <div className="flex items-center gap-2">

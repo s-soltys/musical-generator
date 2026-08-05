@@ -129,7 +129,9 @@ describe("StoryWorkshop", () => {
     // Retry now succeeds → the workshop renders the story header.
     setupApi();
     await user.click(screen.getByRole("button", { name: /retry/i }));
-    expect(await screen.findByText("My Test Story")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "My Test Story" }),
+    ).toBeInTheDocument();
   });
 
   it("links to the featured song's storyboard from the story header", async () => {
@@ -146,7 +148,7 @@ describe("StoryWorkshop", () => {
     setupApi({ songs: [song({ archived: true })] });
     renderWorkshop();
 
-    await screen.findByText("My Test Story");
+    await screen.findByRole("heading", { name: "My Test Story" });
     expect(screen.queryByRole("link", { name: /storyboard/i })).not.toBeInTheDocument();
   });
 });

@@ -48,7 +48,16 @@ export function Section({
         {loading ? (
           <p className="text-[var(--color-muted)] text-sm">Loading…</p>
         ) : !items || items.length === 0 ? (
-          <p className="text-[var(--color-muted)] text-sm">{empty}</p>
+          <div className="flex flex-col items-start gap-2">
+            <p className="text-[var(--color-muted)] text-sm">{empty}</p>
+            {newHref && (
+              <Button asChild size="sm" variant="secondary">
+                <Link href={newHref}>
+                  <Plus className="h-4 w-4" /> Add {newLabel}
+                </Link>
+              </Button>
+            )}
+          </div>
         ) : (
           items.map((item) => <SectionCard key={item.id} item={item} />)
         )}

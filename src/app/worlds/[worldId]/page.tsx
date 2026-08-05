@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type CharacterDto, type LocationDto, type StoryDto, type WorldDto } from "@/lib/api";
@@ -8,7 +7,7 @@ import { queryKeys } from "@/lib/queries";
 import { InlineWorldEditor } from "@/components/world/InlineWorldEditor";
 import { InlineEntityList } from "@/components/world/InlineEntityList";
 import { Section } from "@/components/world/Section";
-import { ArrowLeft } from "lucide-react";
+import { Breadcrumbs } from "@/components/ui/breadcrumbs";
 
 export default function WorldPage() {
   const { worldId } = useParams<{ worldId: string }>();
@@ -55,13 +54,8 @@ export default function WorldPage() {
 
   return (
     <div className="space-y-5">
+      <Breadcrumbs items={[{ label: "Worlds", href: "/" }, { label: w.name }]} />
       <section>
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1 text-xs text-[var(--color-muted)] hover:text-[var(--color-fg)]"
-        >
-          <ArrowLeft className="h-4 w-4" /> Worlds
-        </Link>
         <InlineWorldEditor
           key={w.id}
           world={w}
@@ -85,6 +79,7 @@ export default function WorldPage() {
           loading={chars.isLoading}
           items={chars.data}
           empty="No characters yet."
+          createHref={`/worlds/${worldId}/characters/new`}
         />
         <InlineEntityList
           title="Locations"
@@ -96,6 +91,7 @@ export default function WorldPage() {
           loading={locs.isLoading}
           items={locs.data}
           empty="No locations yet."
+          createHref={`/worlds/${worldId}/locations/new`}
         />
       </div>
 

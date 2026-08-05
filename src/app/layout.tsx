@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import "./globals.css";
 import { QueryProvider } from "@/components/QueryProvider";
+import { Settings } from "lucide-react";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -34,9 +35,18 @@ export default function RootLayout({
               <Link href="/" className="font-mono text-xl uppercase tracking-widest">
                 <span className="text-[var(--color-accent)]">Story</span>telly
               </Link>
-              <span className="text-xs text-[var(--color-muted)] font-mono uppercase">
-                v0.1
-              </span>
+              <div className="flex items-center gap-3">
+                <Link
+                  href="/settings"
+                  aria-label="Settings"
+                  className="font-mono text-xs uppercase text-[var(--color-muted)] hover:text-[var(--color-fg)] transition-colors"
+                >
+                  <Settings className="h-4 w-4" />
+                </Link>
+                <span className="text-xs text-[var(--color-muted)] font-mono uppercase">
+                  v0.1
+                </span>
+              </div>
             </div>
           </header>
           <main className="flex-1 mx-auto w-full max-w-[1440px] px-6 py-8">

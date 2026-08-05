@@ -15,6 +15,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Eye, EyeOff, KeyRound, Trash2 } from "lucide-react";
+import { friendlyError } from "@/lib/errors";
 
 export function SettingsPanel() {
   const qc = useQueryClient();
@@ -152,7 +153,7 @@ export function SettingsPanel() {
 
         {save.error && (
           <p className="text-xs text-[var(--color-danger)]">
-            {(save.error as Error).message}
+            {friendlyError(save.error, "Could not save the API key.")}
           </p>
         )}
       </CardContent>
