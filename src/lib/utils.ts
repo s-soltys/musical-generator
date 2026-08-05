@@ -19,6 +19,43 @@ export function pickLatest<T extends { position: number }>(items: readonly T[]):
   return best;
 }
 
+type SelectableAsset = {
+  id: string;
+  position: number;
+};
+
+/**
+ * Picks the media a clip should display/export: the EXPLICITLY selected
+ * video/image (selectedVideoId wins over selectedImageId), otherwise the newest
+ * generated video, otherwise the newest generated image. Mirrors the ZIP export
+ * selection so the preview and the export always agree.
+ */
+export function selectClipMedia<
+  V extends SelectableAsset,
+  I extends SelectableAsset,
+>(clip: {
+  videos?: readonly V[];
+  images?: readonly I[];
+  selectedVideoId?: string | null;
+  selectedImageId?: string | null;
+}): { video: V | null; image: I | null } {
+  const videos = clip.videos ?? [];
+  const images = clip.images ?? [];
+
+  if (clip.selectedVideoId) {
+    const selected = videos.find((video) => video.id === clip.selectedVideoId);
+    if (selected) return { video: selected, image: null };
+  }
+  if (clip.selectedImageId) {
+    const selected = images.find((image) => image.id === clip.selectedImageId);
+    if (selected) return { video: null, image: selected };
+  }
+  const video = pickLatest(videos);
+  if (video) return { video, image: null };
+  const image = pickLatest(images);
+  return { video: null, image };
+}
+
 /**
  * Map an array with a bounded number of concurrent async operations.
  * Preserves input order in the result. Falls back to sequential when

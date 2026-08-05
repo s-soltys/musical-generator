@@ -1,32 +1,38 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { type SongClipDto } from "@/lib/api";
-import { pickLatest } from "@/lib/utils";
-import { Loader2, Trash2, Image as ImageIcon, Video, AlertCircle, RefreshCw, MoreVertical, Play } from "lucide-react";
+import { type SongClipDto, type ClipUpdatePatch } from "@/lib/api";
+import { selectClipMedia } from "@/lib/utils";
+import { Loader2, Trash2, Image as ImageIcon, Video, AlertCircle, RefreshCw, MoreVertical, Play, ChevronUp, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface ClipCardProps {
   clip: SongClipDto;
   genState: { type: "image" | "video"; status: "pending" | "success" | "error"; error?: string } | undefined;
-  onUpdateDescription: (clipId: string, description: string) => void;
-  onDelete: (clipId: string) => void;
-  onGenerateImage: (clipId: string) => void;
-  onGenerateVideo: (clipId: string) => void;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMove: (direction: "up" | "down") => void;
+  onUpdate: (patch: ClipUpdatePatch) => void;
+  onDelete: () => void;
+  onGenerateImage: () => void;
+  onGenerateVideo: () => void;
   onMediaError: () => void;
 }
 
 export function ClipCard({
   clip,
   genState,
-  onUpdateDescription,
+  canMoveUp,
+  canMoveDown,
+  onMove,
+  onUpdate,
   onDelete,
   onGenerateImage,
   onGenerateVideo,
   onMediaError,
 }: ClipCardProps) {
-  const clipImage = pickLatest(clip.images ?? []);
-  const clipVideo = pickLatest(clip.videos ?? []);
+  // Mirrors the ZIP export's asset hierarchy (selected > newest video > newest image).
+  const { video: clipVideo, image: clipImage } = selectClipMedia(clip);
 
   const isGeneratingImg = genState?.type === "image" && genState.status === "pending";
   const isGeneratingVid = genState?.type === "video" && genState.status === "pending";
@@ -34,16 +40,20 @@ export function ClipCard({
   const errorMsg = genState?.error;
 
   const [description, setDescription] = useState(clip.description);
+  const [startSeconds, setStartSeconds] = useState(clip.startSeconds == null ? "" : String(clip.startSeconds));
+  const [durationSeconds, setDurationSeconds] = useState(clip.durationSeconds == null ? "" : String(clip.durationSeconds));
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isVideoOpen, setIsVideoOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    // Intentional reset of a controlled textarea when the server clip changes.
+    // Intentional reset of controlled fields when the server clip changes.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setDescription(clip.description);
+    setStartSeconds(clip.startSeconds == null ? "" : String(clip.startSeconds));
+    setDurationSeconds(clip.durationSeconds == null ? "" : String(clip.durationSeconds));
     setIsVideoOpen(false);
-  }, [clip.description]);
+  }, [clip.description, clip.startSeconds, clip.durationSeconds]);
 
   useEffect(() => {
     if (!isMenuOpen) return;
@@ -54,15 +64,61 @@ export function ClipCard({
     return () => document.removeEventListener("mousedown", close);
   }, [isMenuOpen]);
 
+  /** Commit a numeric timeline field on blur; empty = auto (null), invalid = revert. */
+  const commitNumber = (field: "startSeconds" | "durationSeconds", raw: string) => {
+    const trimmed = raw.trim();
+    if (trimmed === "") {
+      if (clip[field] !== null) onUpdate({ [field]: null });
+      return;
+    }
+    const value = Number(trimmed);
+    const invalid = !Number.isFinite(value) || value < 0 || (field === "durationSeconds" && value < 1);
+    if (invalid) {
+      if (field === "startSeconds") {
+        setStartSeconds(clip.startSeconds == null ? "" : String(clip.startSeconds));
+      } else {
+        setDurationSeconds(clip.durationSeconds == null ? "" : String(clip.durationSeconds));
+      }
+      return;
+    }
+    const rounded = Math.round(value);
+    if (clip[field] !== rounded) onUpdate({ [field]: rounded });
+  };
+
+  const videos = [...(clip.videos ?? [])].sort((a, b) => b.position - a.position);
+  const images = [...(clip.images ?? [])].sort((a, b) => b.position - a.position);
+
+  const assetChip = (
+    active: boolean,
+    label: string,
+    title: string,
+    onClick: () => void,
+  ) => (
+    <button
+      key={label}
+      type="button"
+      onClick={onClick}
+      title={title}
+      className={`h-5 min-w-5 px-1 rounded text-[9px] font-mono font-semibold uppercase transition-colors cursor-pointer ${
+        active
+          ? "bg-[var(--color-accent)] text-[var(--color-accent-fg)]"
+          : "bg-[var(--color-surface-2)]/60 text-[var(--color-muted)] hover:text-[var(--color-fg)] border border-[var(--color-border)]/30"
+      }`}
+      aria-pressed={active}
+    >
+      {label}
+    </button>
+  );
+
   return (
     <div className="group flex flex-col gap-2 rounded-lg bg-[var(--color-surface)]/40 p-2.5 text-[10px] border border-[var(--color-border)]/20 hover:border-[var(--color-accent)]/30 hover:bg-[var(--color-surface-2)]/10 transition-all duration-300">
-      <div className="flex items-start gap-2">
+      <div className="flex items-start gap-1.5">
         <textarea
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           onBlur={() => {
             if (description !== clip.description) {
-              onUpdateDescription(clip.id, description);
+              onUpdate({ description });
             }
           }}
           placeholder="Clip description..."
@@ -70,7 +126,112 @@ export function ClipCard({
           rows={2}
           aria-label="Clip description"
         />
+        {/* Reorder controls */}
+        <div className="flex flex-col gap-0.5 shrink-0 pt-0.5" aria-label="Reorder clip">
+          <button
+            type="button"
+            onClick={() => onMove("up")}
+            disabled={!canMoveUp}
+            aria-label="Move clip up"
+            title="Move clip earlier"
+            className="rounded p-0.5 text-[var(--color-muted)] hover:text-[var(--color-accent)] disabled:opacity-25 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            <ChevronUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onMove("down")}
+            disabled={!canMoveDown}
+            aria-label="Move clip down"
+            title="Move clip later"
+            className="rounded p-0.5 text-[var(--color-muted)] hover:text-[var(--color-accent)] disabled:opacity-25 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            <ChevronDown className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
+
+      {/* Timeline editing row: timing + transition */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-[var(--color-border)]/10 pt-1.5">
+        <label className="flex items-center gap-1 font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">
+          Start
+          <input
+            type="number"
+            min={0}
+            value={startSeconds}
+            onChange={(e) => setStartSeconds(e.target.value)}
+            onBlur={() => commitNumber("startSeconds", startSeconds)}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            placeholder="auto"
+            aria-label="Clip start time (seconds)"
+            className="w-12 bg-[var(--color-surface-2)]/40 rounded border border-[var(--color-border)]/25 px-1 py-0.5 text-[10px] font-mono text-[var(--color-fg)] placeholder-[var(--color-muted)]/40 focus:outline-none focus:border-[var(--color-accent)]/50 transition-colors"
+          />
+          s
+        </label>
+        <label className="flex items-center gap-1 font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">
+          Dur
+          <input
+            type="number"
+            min={1}
+            value={durationSeconds}
+            onChange={(e) => setDurationSeconds(e.target.value)}
+            onBlur={() => commitNumber("durationSeconds", durationSeconds)}
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            placeholder="auto"
+            aria-label="Clip duration (seconds)"
+            className="w-12 bg-[var(--color-surface-2)]/40 rounded border border-[var(--color-border)]/25 px-1 py-0.5 text-[10px] font-mono text-[var(--color-fg)] placeholder-[var(--color-muted)]/40 focus:outline-none focus:border-[var(--color-accent)]/50 transition-colors"
+          />
+          s
+        </label>
+        <label className="flex items-center gap-1 font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">
+          Transition
+          <select
+            value={clip.transition ?? ""}
+            onChange={(e) => onUpdate({ transition: e.target.value === "" ? null : (e.target.value as "cut" | "fade" | "dissolve") })}
+            aria-label="Clip transition"
+            className="bg-[var(--color-surface-2)]/40 rounded border border-[var(--color-border)]/25 px-1 py-0.5 text-[10px] font-mono text-[var(--color-fg)] outline-none focus:border-[var(--color-accent)]/50 cursor-pointer transition-colors"
+          >
+            <option value="">None</option>
+            <option value="cut">Cut</option>
+            <option value="fade">Fade</option>
+            <option value="dissolve">Dissolve</option>
+          </select>
+        </label>
+      </div>
+
+      {/* Asset selection: pick which generated video/image is the active one */}
+      {videos.length > 1 && (
+        <div className="flex items-center gap-1.5 flex-wrap border-t border-[var(--color-border)]/10 pt-1.5" aria-label="Select clip video">
+          <span className="font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">Video</span>
+          {assetChip(clip.selectedVideoId == null, "Auto", "Use newest video automatically", () => onUpdate({ selectedVideoId: null }))}
+          {videos.map((video, i) =>
+            assetChip(
+              clip.selectedVideoId === video.id,
+              `V${i + 1}`,
+              clip.selectedVideoId === video.id
+                ? "Selected — click to revert to Auto"
+                : `Video ${i + 1} (${video.durationSeconds ?? "?"}s)`,
+              () => onUpdate({ selectedVideoId: clip.selectedVideoId === video.id ? null : video.id }),
+            ),
+          )}
+        </div>
+      )}
+      {images.length > 1 && (
+        <div className="flex items-center gap-1.5 flex-wrap border-t border-[var(--color-border)]/10 pt-1.5" aria-label="Select clip image">
+          <span className="font-mono text-[8px] uppercase tracking-widest text-[var(--color-muted)]">Image</span>
+          {assetChip(clip.selectedImageId == null, "Auto", "Use newest image automatically", () => onUpdate({ selectedImageId: null }))}
+          {images.map((image, i) =>
+            assetChip(
+              clip.selectedImageId === image.id,
+              `I${i + 1}`,
+              clip.selectedImageId === image.id
+                ? "Selected — click to revert to Auto"
+                : `Image ${i + 1}`,
+              () => onUpdate({ selectedImageId: clip.selectedImageId === image.id ? null : image.id }),
+            ),
+          )}
+        </div>
+      )}
 
       <div className="relative aspect-video w-full overflow-hidden rounded bg-black/50 shadow-sm border border-[var(--color-border)]/25">
         {/* Render Media */}
@@ -142,7 +303,7 @@ export function ClipCard({
                   <Button
                     size="sm"
                     className="h-7 w-full justify-start px-2 font-mono text-[9px] uppercase tracking-wider"
-                    onClick={() => { setIsMenuOpen(false); onGenerateVideo(clip.id); }}
+                    onClick={() => { setIsMenuOpen(false); onGenerateVideo(); }}
                   >
                     <Video className="mr-1 h-3 w-3" />
                     {clipVideo ? "Regen Video" : "Generate Video"}
@@ -152,7 +313,7 @@ export function ClipCard({
                   size="sm"
                   variant="secondary"
                   className="h-7 w-full justify-start px-2 font-mono text-[9px] uppercase tracking-wider"
-                  onClick={() => { setIsMenuOpen(false); onGenerateImage(clip.id); }}
+                  onClick={() => { setIsMenuOpen(false); onGenerateImage(); }}
                 >
                   <ImageIcon className="mr-1 h-3 w-3" />
                   {clipImage ? "Regen Image" : "Generate Image"}
@@ -161,7 +322,7 @@ export function ClipCard({
                   size="sm"
                   variant="secondary"
                   className="h-7 w-full justify-start px-2 font-mono text-[9px] uppercase tracking-wider text-[var(--color-danger)]"
-                  onClick={() => { setIsMenuOpen(false); onDelete(clip.id); }}
+                  onClick={() => { setIsMenuOpen(false); onDelete(); }}
                 >
                   <Trash2 className="mr-1 h-3 w-3" /> Delete Clip
                 </Button>
@@ -177,7 +338,7 @@ export function ClipCard({
               size="sm"
               variant="secondary"
               className="h-8 w-full text-[9px] font-mono uppercase tracking-wider bg-[var(--color-surface)]/80 hover:bg-[var(--color-surface)] border border-[var(--color-border)]/40 text-[var(--color-fg)]"
-              onClick={() => onGenerateImage(clip.id)}
+              onClick={() => onGenerateImage()}
               aria-label="Generate image"
             >
               <ImageIcon className="h-3 w-3 mr-1.5" />
@@ -209,9 +370,9 @@ export function ClipCard({
               className="h-6 px-2 text-[8px] font-mono uppercase tracking-widest bg-white/10 hover:bg-white/20 border-transparent text-white"
               onClick={() => {
                 if (genState?.type === "image") {
-                  onGenerateImage(clip.id);
+                  onGenerateImage();
                 } else {
-                  onGenerateVideo(clip.id);
+                  onGenerateVideo();
                 }
               }}
               aria-label="Retry generation"

@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import { type SongSectionDto, type SongClipDto } from "@/lib/api";
-import { pickLatest } from "@/lib/utils";
+import { selectClipMedia } from "@/lib/utils";
 import { Music } from "lucide-react";
 
 interface StoryboardPreviewProps {
@@ -29,16 +29,29 @@ export function StoryboardPreview({
 
   const activeSection = activeSectionIndex !== -1 ? sections[activeSectionIndex] : null;
 
-  // Find active clip by interpolating time within the active section
+  // Find active clip. When every clip in the section has an explicit start,
+  // honor the per-clip timing; otherwise interpolate evenly across the section.
   const activeClip = useMemo(() => {
     if (activeSectionIndex === -1 || !activeSection) return null;
-    const sectionClips = clips.filter((c) => c.sectionIndex === activeSectionIndex);
+    const sectionClips = clips
+      .filter((c) => c.sectionIndex === activeSectionIndex)
+      .sort((a, b) => a.position - b.position);
     if (sectionClips.length === 0) return null;
+
+    const allExplicit = sectionClips.every((c) => c.startSeconds != null);
+    if (allExplicit) {
+      const current = sectionClips.find((clip) => {
+        const start = clip.startSeconds!;
+        const end = start + (clip.durationSeconds ?? 0);
+        return currentTime >= start && currentTime < end;
+      });
+      return current ?? sectionClips[sectionClips.length - 1];
+    }
 
     const sectionDuration = activeSection.endSeconds - activeSection.startSeconds;
     const offset = currentTime - activeSection.startSeconds;
     const clipDuration = sectionDuration / sectionClips.length;
-    
+
     const clipIndex = Math.min(
       Math.floor(offset / clipDuration),
       sectionClips.length - 1
@@ -46,8 +59,8 @@ export function StoryboardPreview({
     return sectionClips[clipIndex];
   }, [clips, activeSectionIndex, activeSection, currentTime]);
 
-  const clipImage = pickLatest(activeClip?.images ?? []);
-  const clipVideo = pickLatest(activeClip?.videos ?? []);
+  // Mirrors the ZIP export's asset hierarchy (selected > newest video > newest image).
+  const { video: clipVideo, image: clipImage } = selectClipMedia(activeClip ?? {});
 
   const formatSeconds = (totalSeconds: number) => {
     const mins = Math.floor(totalSeconds / 60);

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { type SongSectionDto, type SongClipDto } from "@/lib/api";
+import { type SongSectionDto, type SongClipDto, type ClipUpdatePatch } from "@/lib/api";
 import { Plus, Loader2 } from "lucide-react";
 import { ClipCard } from "./ClipCard";
 
@@ -13,7 +13,8 @@ interface SectionCardProps {
   clipGenStates: Record<string, { type: "image" | "video"; status: "pending" | "success" | "error"; error?: string }>;
   onUpdateSection: (index: number, field: keyof SongSectionDto, value: string) => void;
   onAddClip: (index: number) => void;
-  onUpdateClipDescription: (clipId: string, desc: string) => void;
+  onUpdateClip: (clipId: string, patch: ClipUpdatePatch) => void;
+  onMoveClip: (clipId: string, direction: "up" | "down") => void;
   onDeleteClip: (clipId: string) => void;
   onGenerateImage: (clipId: string) => void;
   onGenerateVideo: (clipId: string) => void;
@@ -29,7 +30,8 @@ export const SectionCard = React.memo(function SectionCard({
   clipGenStates,
   onUpdateSection,
   onAddClip,
-  onUpdateClipDescription,
+  onUpdateClip,
+  onMoveClip,
   onDeleteClip,
   onGenerateImage,
   onGenerateVideo,
@@ -167,15 +169,18 @@ export const SectionCard = React.memo(function SectionCard({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {clips.length > 0 ? (
-            clips.map((clip) => (
+            clips.map((clip, clipIndex) => (
               <ClipCard
                 key={clip.id}
                 clip={clip}
                 genState={clipGenStates[clip.id]}
-                onUpdateDescription={onUpdateClipDescription}
-                onDelete={onDeleteClip}
-                onGenerateImage={onGenerateImage}
-                onGenerateVideo={onGenerateVideo}
+                canMoveUp={clipIndex > 0}
+                canMoveDown={clipIndex < clips.length - 1}
+                onMove={(direction) => onMoveClip(clip.id, direction)}
+                onUpdate={(patch) => onUpdateClip(clip.id, patch)}
+                onDelete={() => onDeleteClip(clip.id)}
+                onGenerateImage={() => onGenerateImage(clip.id)}
+                onGenerateVideo={() => onGenerateVideo(clip.id)}
                 onMediaError={onMediaError}
               />
             ))

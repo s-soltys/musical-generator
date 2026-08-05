@@ -116,6 +116,15 @@ export type SongSectionDto = {
   scenes: string;
 };
 
+export type ClipUpdatePatch = {
+  description?: string;
+  startSeconds?: number | null;
+  durationSeconds?: number | null;
+  transition?: "cut" | "fade" | "dissolve" | null;
+  selectedVideoId?: string | null;
+  selectedImageId?: string | null;
+};
+
 export type SongClipDto = {
   id: string;
   songId: string;

@@ -2,7 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, type StorySongDto, type SongSectionDto, type SongClipDto, type VideoDto } from "@/lib/api";
+import { api, type StorySongDto, type SongSectionDto, type SongClipDto, type VideoDto, type ClipUpdatePatch } from "@/lib/api";
 import { queryKeys } from "@/lib/queries";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -80,8 +80,19 @@ export default function StoryboardPage() {
   });
 
   const updateClip = useMutation({
-    mutationFn: ({ id, description }: { id: string; description: string }) =>
-      api.patch<SongClipDto>(`/api/worlds/${worldId}/stories/${storyId}/songs/${songId}/clips/${id}`, { description }),
+    mutationFn: ({ id, patch }: { id: string; patch: ClipUpdatePatch }) =>
+      api.patch<SongClipDto>(`/api/worlds/${worldId}/stories/${storyId}/songs/${songId}/clips/${id}`, patch),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.story.songClips(songId) });
+    },
+  });
+
+  const reorderClips = useMutation({
+    mutationFn: ({ sectionIndex, orderedClipIds }: { sectionIndex: number; orderedClipIds: string[] }) =>
+      api.post(`/api/worlds/${worldId}/stories/${storyId}/songs/${songId}/clips/reorder`, {
+        sectionIndex,
+        orderedClipIds,
+      }),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.story.songClips(songId) });
     },
@@ -247,9 +258,31 @@ export default function StoryboardPage() {
     });
   }, []);
 
-  const handleUpdateClipDescription = useCallback((clipId: string, description: string) => {
-    updateClip.mutate({ id: clipId, description });
+  const handleUpdateClip = useCallback((clipId: string, patch: ClipUpdatePatch) => {
+    updateClip.mutate({ id: clipId, patch });
   }, [updateClip]);
+
+  /**
+   * Moves a clip one step earlier/later within its section by reordering the
+   * section's position sequence via the reorder endpoint.
+   */
+  const handleMoveClip = useCallback((clipId: string, direction: "up" | "down") => {
+    const clip = clips.find((c) => c.id === clipId);
+    if (!clip) return;
+    const sectionClips = clips
+      .filter((c) => c.sectionIndex === clip.sectionIndex)
+      .sort((a, b) => a.position - b.position);
+    const fromIndex = sectionClips.findIndex((c) => c.id === clipId);
+    const toIndex = direction === "up" ? fromIndex - 1 : fromIndex + 1;
+    if (fromIndex === -1 || toIndex < 0 || toIndex >= sectionClips.length) return;
+
+    const next = [...sectionClips];
+    [next[fromIndex], next[toIndex]] = [next[toIndex], next[fromIndex]];
+    reorderClips.mutate({
+      sectionIndex: clip.sectionIndex,
+      orderedClipIds: next.map((c) => c.id),
+    });
+  }, [clips, reorderClips]);
 
   const handleDeleteClip = useCallback((clipId: string) => {
     if (confirm("Delete this clip and its generated videos? Existing image objects are not deleted.")) {
@@ -584,7 +617,8 @@ export default function StoryboardPage() {
                     clipGenStates={clipGenStates}
                     onUpdateSection={handleUpdateSection}
                     onAddClip={handleAddClip}
-                    onUpdateClipDescription={handleUpdateClipDescription}
+                    onUpdateClip={handleUpdateClip}
+                    onMoveClip={handleMoveClip}
                     onDeleteClip={handleDeleteClip}
                     onGenerateImage={handleGenerateImage}
                     onGenerateVideo={handleGenerateVideo}
